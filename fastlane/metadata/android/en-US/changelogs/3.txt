@@ -1,0 +1,3 @@
+* Links to the project page, and "Open this phone in Nextcloud".
+* Status bar icons are readable in light mode.
+* "Last contact: just now" in place of "0 minutes ago".

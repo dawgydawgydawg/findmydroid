@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 – 2026-12-08
 
 ### Added
 - Links to the project page, the APK and "Report a problem" at the bottom of the Nextcloud
