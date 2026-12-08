@@ -9,7 +9,7 @@ When you cannot find it, open Find My Phone to see where it is in real time,
 make it ring at full volume (even on silent), and switch on lost mode with a message on its screen.
 You can let other people on this Nextcloud help you look.
 Everything stays on your own Nextcloud: no Google services and no third-party push.]]></description>
-	<version>1.0.0</version>
+	<version>1.0.1</version>
 	<licence>agpl</licence>
 	<author>dawgydawgydawg</author>
 	<namespace>FindMyPhone</namespace>

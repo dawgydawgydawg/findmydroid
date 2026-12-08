@@ -18,6 +18,7 @@ use OCP\AppFramework\Http\ContentSecurityPolicy;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\IAppConfig;
 use OCP\IRequest;
+use OCP\IURLGenerator;
 use OCP\IUserSession;
 use OCP\Util;
 
@@ -29,6 +30,7 @@ class PageController extends Controller {
 		private IUserSession $userSession,
 		private IAppConfig $appConfig,
 		private IAppManager $appManager,
+		private IURLGenerator $urlGenerator,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -38,6 +40,11 @@ class PageController extends Controller {
 	public function index(): TemplateResponse {
 		$tiles = $this->appConfig->getValueString(Application::APP_ID, 'tile_url', self::DEFAULT_TILES);
 		$attribution = $this->appConfig->getValueString(Application::APP_ID, 'tile_attribution', '© OpenStreetMap contributors');
+		// default: tiles come through this server (TileController); tile_proxy=false makes the browser fetch them directly
+		$proxy = $this->appConfig->getValueBool(Application::APP_ID, 'tile_proxy', true);
+		$browserTiles = $proxy
+			? rtrim($this->urlGenerator->linkToRoute('findmyphone.page.index'), '/') . '/tiles/{z}/{x}/{y}.png'
+			: $tiles;
 
 		Util::addStyle(Application::APP_ID, 'leaflet');
 		Util::addStyle(Application::APP_ID, 'main');
@@ -47,13 +54,15 @@ class PageController extends Controller {
 
 		$response = new TemplateResponse(Application::APP_ID, 'main', [
 			'uid' => $this->userSession->getUser()?->getUID() ?? '',
-			'tiles' => $tiles,
+			'tiles' => $browserTiles,
 			'attribution' => $attribution,
 		]);
 
 		$csp = new ContentSecurityPolicy();
-		$host = parse_url($tiles, PHP_URL_SCHEME) . '://' . str_replace(['{s}.', '{s}'], ['*.', '*'], (string)parse_url($tiles, PHP_URL_HOST));
-		$csp->addAllowedImageDomain($host);
+		if (!$proxy) {
+			$host = parse_url($tiles, PHP_URL_SCHEME) . '://' . str_replace(['{s}.', '{s}'], ['*.', '*'], (string)parse_url($tiles, PHP_URL_HOST));
+			$csp->addAllowedImageDomain($host);
+		}
 		$csp->addAllowedImageDomain('data:');
 		$csp->addAllowedImageDomain('blob:');
 		$response->setContentSecurityPolicy($csp);

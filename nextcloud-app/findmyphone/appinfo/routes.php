@@ -6,6 +6,7 @@ return [
 	'routes' => [
 		['name' => 'page#index', 'url' => '/', 'verb' => 'GET'],
 		['name' => 'page#apk', 'url' => '/apk', 'verb' => 'GET'],
+		['name' => 'tile#tile', 'url' => '/tiles/{z}/{x}/{y}.png', 'verb' => 'GET'],
 
 		// Web UI (logged-in user, CSRF protected)
 		['name' => 'api#listDevices', 'url' => '/api/devices', 'verb' => 'GET'],

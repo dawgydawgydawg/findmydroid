@@ -58,10 +58,14 @@ so a ring reaches the phone in about a second.
 occ config:app:set findmyphone history_days --value=14 --type=integer
 occ config:app:set findmyphone tile_url --value='https://tiles.example/{z}/{x}/{y}.png'   # default: OpenStreetMap
 occ config:app:set findmyphone tile_attribution --value='© OpenStreetMap contributors'
+occ config:app:set findmyphone tile_proxy --value=false --type=boolean                    # default: true
 ```
 
-Map tiles are fetched by the browser from the tile server (OpenStreetMap by default), so it sees
-which map area you view. Point `tile_url` at a self-hosted tile server to avoid that.
+Map tiles go through Nextcloud: the server fetches them from `tile_url` (OpenStreetMap by default)
+and caches them in app data for 7 days (unused tiles are deleted after 60 days). The tile server
+only sees your Nextcloud server, not the viewer's IP or which map area each user looks at.
+`occ config:app:set findmyphone tile_proxy --value=false --type=boolean` makes browsers fetch
+tiles from `tile_url` directly instead.
 
 ## Build and deploy
 

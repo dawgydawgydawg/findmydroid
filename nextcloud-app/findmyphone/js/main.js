@@ -85,7 +85,9 @@
 	// ----------------------------------------------------------------- map
 
 	const map = L.map('fmp-map', { zoomControl: true, worldCopyJump: true }).setView([20, 0], 2)
-	L.tileLayer(root.dataset.tiles, { maxZoom: 19, attribution: root.dataset.attribution }).addTo(map)
+	// when tiles come straight from a tile server, send our origin as Referer (Nextcloud's page policy is
+	// no-referrer, and OpenStreetMap refuses browser tile requests without one)
+	L.tileLayer(root.dataset.tiles, { maxZoom: 19, attribution: root.dataset.attribution, referrerPolicy: 'strict-origin-when-cross-origin' }).addTo(map)
 
 	const layers = {} // device id -> { marker, circle }
 	let trail = null
