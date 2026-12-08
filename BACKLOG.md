@@ -14,10 +14,7 @@ Their review notes:
 - [x] **Ship our own signed APK** (2026-12-08): the recipe now has `Binaries:` (the GitHub release APK) and `AllowedAPKSigningKeys: 1a332f2d…3e662`. Two checks passed on v1.1.0:
   - our signed Temurin build and an unsigned build in a Debian 13 container (openjdk-21, different path) matched (`apksigcopier compare`);
   - a local `fdroid build` reported "compared built binary to supplied reference binary successfully".
-  The GitHub release for v1.1.0 must exist first: it needs the release secrets and a re-run.
-- [ ] Before resubmitting, check the real release APK against an F-Droid-style build of the same tag. Two ways:
-  - `apksigcopier compare findmydroid-X.apk --unsigned <debian build>`;
-  - a local `fdroid build` with the recipe.
+- [x] **The real release APK matches** (2026-12-08): the GitHub release v1.1.0 `findmydroid-1.1.0.apk` (built on GitHub Actions) checked against the local `fdroid build` of the tag passes `apksigcopier compare`. Run the same check for every new release before F-Droid picks it up.
 - Recipe draft (branch on the fork): https://gitlab.com/dawgydawgydawg/fdroiddata/-/tree/io.github.dawgydawgydawg.findmydroid
 
 ## Android: scan the pairing QR code inside the app
