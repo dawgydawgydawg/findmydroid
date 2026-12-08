@@ -37,8 +37,9 @@ release; set `apk_url` to change that). QR code 2 pairs the phone.
 
 Release APKs are signed with one key, certificate SHA-256
 `1a332f2d2b489f7708d089f94ef0c670338557633ca1828199c111736d93e662`
-(check with `apksigner verify --print-certs`). F-Droid builds are signed by F-Droid. Builds with
-different keys can't update each other: uninstall, install the other one, then *Pair again*.
+(check with `apksigner verify --print-certs`). The build is reproducible: F-Droid builds the app
+from source, checks that it matches the APK on the GitHub release byte for byte, and then ships
+that same signed APK. The GitHub and F-Droid builds are interchangeable and update each other.
 
 ## How it works
 
@@ -99,7 +100,10 @@ in `appinfo/info.xml` (same version for both), add `fastlane/metadata/android/en
 and a section in `nextcloud-app/findmydroid/CHANGELOG.md`, then push a tag `vX.Y.Z`. The *Release*
 workflow builds the signed APK and the archive and publishes the GitHub release (needs the
 `FMD_KEYSTORE_BASE64` and `FMD_KEYSTORE_PASSWORD` secrets, plus `NC_APP_KEY` for app store
-signing). F-Droid picks up new tags by itself.
+signing). F-Droid picks up new tags by itself and only publishes once the release APK is up,
+so never edit a release APK by hand: F-Droid would no longer match it. Keep the build reproducible
+(no timestamps, no machine-specific paths). To check before tagging, follow *F-Droid resubmission*
+in BACKLOG.md.
 
 ## Phone setup
 

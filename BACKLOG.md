@@ -7,11 +7,17 @@ Planned work, newest first. Move an item into CHANGELOG.md when it ships.
 The first request was closed on 2026-12-08 by licaon-kter: https://gitlab.com/fdroid/fdroiddata/-/merge_requests/61260
 The reason was F-Droid's quality rule 6: the repo needs about 3 months of public history. It went public on 2026-12-08.
 
-Their review notes, to fix before resubmitting:
+Their review notes:
 
-- **Phone screenshots:** add `fastlane/metadata/android/en-US/images/phoneScreenshots/` (2–3 PNGs from a paired phone).
-- **No sudo steps:** the F-Droid build server already has Java 21. Remove the `sudo:` block (apt-get, update-alternatives) from the recipe.
-- **"Why don't you want to sign your APKs?":** F-Droid offers to ship our own signed APK as a reproducible build. Add `Binaries: https://github.com/dawgydawgydawg/findmydroid/releases/download/v%v/findmydroid-%v.apk` and `AllowedAPKSigningKeys: 1a332f2d2b489f7708d089f94ef0c670338557633ca1828199c111736d93e662` to the recipe. F-Droid then builds from source, checks the result matches our release APK, and publishes ours. Users can then switch between the GitHub and F-Droid builds without uninstalling. First check the release APK is reproducible: same JDK, same build-tools, no timestamps.
+- [ ] **Phone screenshots:** add `fastlane/metadata/android/en-US/images/phoneScreenshots/` (2–3 PNGs from a paired phone).
+- [x] **No sudo steps** (2026-12-08): the F-Droid build server already has Java 21, so the `sudo:` block is gone.
+- [x] **Ship our own signed APK** (2026-12-08): the recipe now has `Binaries:` (the GitHub release APK) and `AllowedAPKSigningKeys: 1a332f2d…3e662`. Two checks passed on v1.1.0:
+  - our signed Temurin build and an unsigned build in a Debian 13 container (openjdk-21, different path) matched (`apksigcopier compare`);
+  - a local `fdroid build` reported "compared built binary to supplied reference binary successfully".
+  The GitHub release for v1.1.0 must exist first: it needs the release secrets and a re-run.
+- [ ] Before resubmitting, check the real release APK against an F-Droid-style build of the same tag. Two ways:
+  - `apksigcopier compare findmydroid-X.apk --unsigned <debian build>`;
+  - a local `fdroid build` with the recipe.
 - Recipe draft (branch on the fork): https://gitlab.com/dawgydawgydawg/fdroiddata/-/tree/io.github.dawgydawgydawg.findmydroid
 
 ## Android: scan the pairing QR code inside the app
