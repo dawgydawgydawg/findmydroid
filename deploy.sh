@@ -1,0 +1,26 @@
+#!/bin/bash
+# Build the phone app, bundle it into the Nextcloud app, and install/update it in a Nextcloud running on Kubernetes.
+# Adjust NS / the pod selector for your cluster, or copy nextcloud-app/findmyphone into custom_apps by hand.
+#   ./deploy.sh            build APK + deploy
+#   ./deploy.sh --no-apk   deploy the Nextcloud app only (keeps the bundled APK from the last build)
+set -euo pipefail
+cd "$(dirname "$0")"
+NS=${NS:-nextcloud}
+if [ "${1:-}" != "--no-apk" ]; then
+  # HEAVY: optional wrapper command (e.g. a memory limiter); JAVA_HOME/ANDROID_HOME from the environment if set
+  (cd android && JAVA_HOME=${JAVA_HOME:-~/.local/opt/jdk-21} ANDROID_HOME=${ANDROID_HOME:-~/.local/opt/android-sdk} \
+    ${HEAVY:-} ./gradlew --no-daemon -q -Dorg.gradle.jvmargs=-Xmx1800m -Pkotlin.compiler.execution.strategy=in-process assembleRelease)
+  mkdir -p nextcloud-app/findmyphone/apk
+  cp android/app/build/outputs/apk/release/app-release.apk nextcloud-app/findmyphone/apk/findmyphone.apk
+fi
+POD=$(kubectl -n $NS get pod -l app.kubernetes.io/name=nextcloud,app.kubernetes.io/component=app -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+[ -n "$POD" ] || POD=$(kubectl -n $NS get pods -o name | grep -E '^pod/nextcloud-[0-9a-f]+-' | head -1 | cut -d/ -f2)
+echo "deploying to $POD"
+# stage, then swap in one move so Nextcloud never sees a half-copied app
+tar -C nextcloud-app -cf - findmyphone | kubectl -n $NS exec -i "$POD" -c nextcloud -- sh -c '
+  set -e; cd /var/www/html/custom_apps
+  rm -rf .findmyphone-new && mkdir .findmyphone-new && tar -C .findmyphone-new -xf - --no-same-owner
+  chown -R www-data:www-data .findmyphone-new
+  rm -rf .findmyphone-old; [ -d findmyphone ] && mv findmyphone .findmyphone-old
+  mv .findmyphone-new/findmyphone findmyphone && rmdir .findmyphone-new && rm -rf .findmyphone-old'
+kubectl -n $NS exec "$POD" -c nextcloud -- su -s /bin/sh www-data -c 'php occ app:enable findmyphone; php occ app:list | grep findmyphone'

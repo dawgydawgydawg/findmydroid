@@ -1,0 +1,11 @@
+[versions]
+agp = "9.2.1"
+coreKtx = "1.18.0"
+work = "2.11.2"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-work = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
