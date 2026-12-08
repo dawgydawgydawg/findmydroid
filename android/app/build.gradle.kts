@@ -24,9 +24,10 @@ android {
         versionName = "1.1.0"
     }
 
+    // F-Droid removes the signingConfigs block and the signingConfig line below and signs the APK itself
     signingConfigs {
-        create("release") {
-            if (signingProps.isNotEmpty()) {
+        if (signingProps.isNotEmpty()) {
+            create("release") {
                 storeFile = file(signingProps.getProperty("storeFile"))
                 storePassword = signingProps.getProperty("storePassword")
                 keyAlias = signingProps.getProperty("keyAlias")
@@ -39,8 +40,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // without a signing key the release APK is built unsigned (sign it yourself)
-            signingConfig = if (signingProps.isNotEmpty()) signingConfigs.getByName("release") else null
+            // no signing key: the release APK is built unsigned
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
