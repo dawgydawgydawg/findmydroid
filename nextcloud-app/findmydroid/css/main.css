@@ -18,6 +18,12 @@
 .fmp-sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .fmp-sidebar-head h2 { margin: 0; font-size: 18px; }
 #fmp-list { list-style: none; margin: 0; padding: 0; }
+#fmp-sidebar { display: flex; flex-direction: column; }
+#fmp-app .fmp-links { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--color-border); font-size: 14px; }
+#fmp-app .fmp-links h3 { margin: 8px 0 2px; font-size: 14px; font-weight: bold; color: var(--color-text-maxcontrast); }
+#fmp-app .fmp-links ul { list-style: none; margin: 0; padding: 0; }
+#fmp-app .fmp-links a { display: inline-block; padding: 6px 0; color: var(--color-main-text); text-decoration: underline; }
+#fmp-app .fmp-links a:hover, #fmp-app .fmp-links a:focus-visible { color: var(--color-primary-element); }
 #fmp-app .fmp-item {
 	display: flex; align-items: center; gap: 10px; width: 100%;
 	padding: 10px; margin: 2px 0; border: 0; border-radius: var(--border-radius-large, 10px);

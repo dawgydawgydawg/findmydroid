@@ -25,6 +25,10 @@ class PageController extends Controller {
 	public const DEFAULT_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 	/** used when no APK is bundled with this app (app store installs) */
 	public const DEFAULT_APK_URL = 'https://github.com/dawgydawgydawg/findmydroid/releases/latest/download/findmydroid.apk';
+	/** project and store pages shown in the sidebar; fill in a store page once the listing is live, null hides it */
+	public const LINK_GITHUB = 'https://github.com/dawgydawgydawg/findmydroid';
+	public const LINK_FDROID = null; // 'https://f-droid.org/packages/io.github.dawgydawgydawg.findmydroid/'
+	public const LINK_NEXTCLOUD_STORE = null; // 'https://apps.nextcloud.com/apps/findmydroid'
 
 	public function __construct(
 		IRequest $request,
@@ -57,6 +61,11 @@ class PageController extends Controller {
 			'uid' => $this->userSession->getUser()?->getUID() ?? '',
 			'tiles' => $browserTiles,
 			'attribution' => $attribution,
+			'links' => [
+				'github' => self::LINK_GITHUB,
+				'fdroid' => self::LINK_FDROID,
+				'store' => self::LINK_NEXTCLOUD_STORE,
+			],
 		]);
 
 		$csp = new ContentSecurityPolicy();

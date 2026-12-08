@@ -17,6 +17,14 @@ The Android app does nothing on its own: it needs a Nextcloud server with the Ne
 
 ![The Find My Droid page in Nextcloud](screenshots/nextcloud-map.png)
 
+| Before pairing | Pairing | Paired | Ringing (lock screen) |
+|---|---|---|---|
+| <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1_setup.png" width="200" alt="The app before pairing"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2_pair.png" width="200" alt="Pairing with a Nextcloud server"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3_paired.png" width="200" alt="Paired, setup checklist complete"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4_ringing.png" width="200" alt="Full-screen alert while ringing"> |
+
+<img src="screenshots/nextcloud-add-phone.png" width="49%" alt="Adding a phone in Nextcloud"> <img src="screenshots/nextcloud-dashboard.png" width="49%" alt="The Nextcloud dashboard widget">
+
+*Screenshots use made-up people, a demo server (cloud.example.com) and a public place.*
+
 ```
 nextcloud-app/findmydroid/   Nextcloud app (PHP, plain JS, Leaflet)
 android/                     Android app (Kotlin, no Play services)

@@ -29,6 +29,7 @@ Everything goes through your own Nextcloud: no Google services, no Firebase, no 
 	<repository type="git">https://github.com/dawgydawgydawg/findmydroid.git</repository>
 	<screenshot>https://raw.githubusercontent.com/dawgydawgydawg/findmydroid/main/screenshots/nextcloud-map.png</screenshot>
 	<screenshot>https://raw.githubusercontent.com/dawgydawgydawg/findmydroid/main/screenshots/nextcloud-add-phone.png</screenshot>
+	<screenshot>https://raw.githubusercontent.com/dawgydawgydawg/findmydroid/main/screenshots/nextcloud-dashboard.png</screenshot>
 	<dependencies>
 		<php min-version="8.2"/>
 		<nextcloud min-version="33" max-version="35"/>

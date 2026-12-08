@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Links to the project page, the APK and "Report a problem" at the bottom of the Nextcloud
+  sidebar, and to the project page plus "Open this phone in Nextcloud" in the Android app. Store
+  pages (F-Droid, Nextcloud app store) are added once the listings are live.
+- Screenshots of the Android app (F-Droid listing and README).
+
+### Fixed
+- Android: dark status bar icons in light mode (they were white on white); the title is no
+  longer shown twice; "Last contact: just now" in place of "0 minutes ago".
+
 ## 1.1.0 – 2026-12-08
 
 ### Changed

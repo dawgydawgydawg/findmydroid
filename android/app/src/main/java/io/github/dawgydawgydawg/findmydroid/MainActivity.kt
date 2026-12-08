@@ -46,6 +46,12 @@ class MainActivity : Activity() {
             fitsSystemWindows = true
             addView(content, MATCH_PARENT, WRAP_CONTENT)
         })
+        // the DayNight theme leaves white status bar icons on its light background: use dark icons in light mode
+        val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val lightBars = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (night) 0 else lightBars, lightBars)
         handlePairIntent(intent)
     }
 
@@ -88,11 +94,41 @@ class MainActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
+    /** A web link: underlined, in the theme's link colour, opens the browser. */
+    private fun link(label: String, url: String) = TextView(this).apply {
+        text = android.text.SpannableString(label).apply {
+            setSpan(android.text.style.UnderlineSpan(), 0, label.length, 0)
+        }
+        textSize = 16f
+        setTextColor(linkTextColors)
+        minHeight = (48 * dp).toInt()
+        gravity = Gravity.CENTER_VERTICAL
+        contentDescription = "$label, opens in the browser"
+        setOnClickListener { openUrl(url) }
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: android.content.ActivityNotFoundException) {
+            toast("No browser found to open $url")
+        }
+    }
+
+    /** Project and store pages, at the bottom of both screens. */
+    private fun aboutSection() {
+        content.addView(space())
+        content.addView(text("About", 19f, bold = true))
+        content.addView(text("Find My Droid ${BuildConfig.VERSION_NAME}. Free software (AGPL-3.0).", 14f, muted = true))
+        content.addView(link("Project page and help (GitHub)", Links.GITHUB))
+        Links.NEXTCLOUD_STORE?.let { content.addView(link("Find My Droid in the Nextcloud app store", it)) }
+        Links.FDROID?.let { content.addView(link("Find My Droid on F-Droid", it)) }
+    }
+
     private fun space(h: Int = 16) = View(this).apply { minimumHeight = (h * dp).toInt() }
 
     private fun render() {
         content.removeAllViews()
-        content.addView(text("Find My Droid", 26f, bold = true))
 
         if (!prefs.paired) {
             content.addView(text("Not paired yet.", 18f, bold = true))
@@ -102,6 +138,7 @@ class MainActivity : Activity() {
             content.addView(text("To pair: in Nextcloud open Find My Droid → Add phone, then scan the pairing code with the camera (or tap the pairing link on this phone)."))
             content.addView(button("Paste pairing link") { pasteLink() })
             prefs.lastError?.let { content.addView(text(it, muted = true)) }
+            aboutSection()
             return
         }
 
@@ -109,7 +146,11 @@ class MainActivity : Activity() {
         val running = GuardService.instance != null
         content.addView(text("“${prefs.deviceName}” on ${prefs.serverHost}", 17f, bold = true))
         if (prefs.ownerName.isNotBlank()) content.addView(text("Owner: ${prefs.ownerName}", muted = true))
-        val contact = if (prefs.lastContact > 0) DateUtils.getRelativeTimeSpanString(prefs.lastContact).toString() else "not yet"
+        val contact = when {
+            prefs.lastContact <= 0 -> "not yet"
+            System.currentTimeMillis() - prefs.lastContact < 60_000 -> "just now"
+            else -> DateUtils.getRelativeTimeSpanString(prefs.lastContact).toString()
+        }
         val status = when {
             prefs.lastError != null -> "⚠ ${prefs.lastError}"
             prefs.instant && running -> "✓ Connected. Nextcloud can ring this phone instantly."
@@ -118,6 +159,9 @@ class MainActivity : Activity() {
         }
         content.addView(text(status))
         content.addView(text("Last contact with Nextcloud: $contact", 14f, muted = true))
+        Links.nextcloudPage(prefs.api, prefs.token)?.let { url ->
+            content.addView(link("Open this phone in Nextcloud", url))
+        }
         GuardService.instance?.let { s ->
             if (s.ringing) content.addView(button("■ Stop ringing") { startService(Intent(this, GuardService::class.java).setAction(GuardService.ACTION_STOP_RING)) })
             if (s.tracking) content.addView(text("Sharing live location now.", bold = true))
@@ -186,6 +230,7 @@ class MainActivity : Activity() {
                 "through your VPN (for example WireGuard). In Settings → Network → VPN, set it to “Always-on”.", 14f, muted = true))
         content.addView(space(8))
         content.addView(button("Unpair this phone") { confirmUnpair() })
+        aboutSection()
     }
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
