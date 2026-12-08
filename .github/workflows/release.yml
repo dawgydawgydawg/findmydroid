@@ -16,8 +16,8 @@ jobs:
     env:
       APK_CERT_SHA256: 1a332f2d2b489f7708d089f94ef0c670338557633ca1828199c111736d93e662
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
