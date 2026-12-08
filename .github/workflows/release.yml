@@ -1,0 +1,72 @@
+# On a version tag (vX.Y.Z): build the signed APK and the Nextcloud app archive, publish a GitHub release.
+# Repository secrets:
+#   FMD_KEYSTORE_BASE64, FMD_KEYSTORE_PASSWORD  APK signing key (PKCS12, base64) and its password
+#   NC_APP_KEY                                  optional: Nextcloud app store private key (PEM); signs the archive
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      APK_CERT_SHA256: 1a332f2d2b489f7708d089f94ef0c670338557633ca1828199c111736d93e662
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Check versions match the tag
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          grep -q "versionName = \"$v\"" android/app/build.gradle.kts || { echo "android versionName is not $v"; exit 1; }
+          grep -q "<version>$v</version>" nextcloud-app/findmydroid/appinfo/info.xml || { echo "info.xml version is not $v"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Signing key
+        env:
+          KS: ${{ secrets.FMD_KEYSTORE_BASE64 }}
+          PW: ${{ secrets.FMD_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KS" ] && [ -n "$PW" ] || { echo "FMD_KEYSTORE_BASE64 / FMD_KEYSTORE_PASSWORD secrets are missing"; exit 1; }
+          mkdir -p ~/.config/findmydroid
+          echo "$KS" | base64 -d > ~/.config/findmydroid/release.p12
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=findmyphone\nkeyPassword=%s\n' \
+            "$HOME/.config/findmydroid/release.p12" "$PW" "$PW" > ~/.config/findmydroid/signing.properties
+
+      - name: Build APK
+        run: |
+          cd android && ./gradlew --no-daemon assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          got=$("$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          [ "$got" = "$APK_CERT_SHA256" ] || { echo "APK signed with an unexpected key: $got"; exit 1; }
+          mkdir -p ../dist && cp "$apk" ../dist/findmydroid.apk && cp "$apk" ../dist/findmydroid-$VERSION.apk
+
+      - name: Nextcloud app archive
+        env:
+          NC_APP_KEY_PEM: ${{ secrets.NC_APP_KEY }}
+        run: |
+          if [ -n "$NC_APP_KEY_PEM" ] && [ -f nextcloud-app/findmydroid.crt ]; then
+            install -m 600 /dev/null /tmp/app.key && echo "$NC_APP_KEY_PEM" > /tmp/app.key
+            NC_APP_KEY=/tmp/app.key CONTAINER=docker NC_IMAGE=nextcloud:stable-apache ./tools/package-nextcloud.sh
+            rm -f /tmp/app.key
+          else
+            ./tools/package-nextcloud.sh
+          fi
+
+      - name: Release notes
+        run: |
+          awk -v v="$VERSION" '$0 ~ "^## "v" " {on=1; next} /^## / {on=0} on' nextcloud-app/findmydroid/CHANGELOG.md > notes.md
+          printf '\n---\n* `findmydroid-%s.apk`: Android app (Android 12+). APK signing certificate SHA-256: `%s`\n* `findmydroid-%s.tar.gz`: Nextcloud app; extract into `custom_apps/` and run `occ app:enable findmydroid`\n' \
+            "$VERSION" "$APK_CERT_SHA256" "$VERSION" >> notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "Find My Droid $VERSION" --notes-file notes.md dist/*

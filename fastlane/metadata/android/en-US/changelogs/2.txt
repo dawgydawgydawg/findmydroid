@@ -1,0 +1,3 @@
+First public release.
+* Live location, loud ring (works on silent), lost mode with a message, helpers.
+* Everything goes through your own Nextcloud; no Google services or third-party push.

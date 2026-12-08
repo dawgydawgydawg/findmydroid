@@ -1,37 +1,49 @@
-# Find My Phone (Nextcloud app + Android companion)
+# Find My Droid
 
-Find a lost phone from your own Nextcloud: live location on a map, a full-volume siren that
-ignores silent mode, lost mode with a message on the lock screen, and other Nextcloud users you
+<img src="fastlane/metadata/android/en-US/images/featureGraphic.png" alt="Find My Droid" width="512">
+
+Find a lost Android phone from **your own Nextcloud**: live location on a map, a full-volume siren
+that ignores silent mode, lost mode with a message on the lock screen, and other Nextcloud users you
 trust can help look. No Google services and no third-party push. Everything goes through Nextcloud.
 
+It has two parts, and you need both:
+
+| Part | What it is | Get it |
+|---|---|---|
+| **Nextcloud app** `findmydroid` | the web page you use to find the phone (Nextcloud 33–35) | Nextcloud app store (pending), or the `.tar.gz` from [releases](https://github.com/dawgydawgydawg/findmydroid/releases/latest) |
+| **Android app** `io.github.dawgydawgydawg.findmydroid` | runs on the phone (Android 12+, no Google services needed, works on GrapheneOS) | F-Droid (pending), or `findmydroid.apk` from [releases](https://github.com/dawgydawgydawg/findmydroid/releases/latest) |
+
+The Android app does nothing on its own: it needs a Nextcloud server with the Nextcloud app.
+
+![The Find My Droid page in Nextcloud](screenshots/nextcloud-map.png)
+
 ```
-nextcloud-app/findmyphone/   Nextcloud app (PHP, plain JS, Leaflet). Nextcloud 33–35.
-android/                     Companion app for GrapheneOS / any Android 12+ (Kotlin, no Play services)
+nextcloud-app/findmydroid/   Nextcloud app (PHP, plain JS, Leaflet)
+android/                     Android app (Kotlin, no Play services)
+fastlane/                    F-Droid store texts and images
+tools/                       packaging (package-nextcloud.sh) and store image rendering
 deploy.sh                    build the APK, bundle it into the Nextcloud app, install it in a Nextcloud on Kubernetes
 ```
 
-## Get the APK
+## Install
 
-* **From GitHub:** download `findmyphone-<version>.apk` from the
-  [latest release](https://github.com/dawgydawgydawg/findmyphone/releases/latest).
-* **From your Nextcloud:** if the APK is bundled into the Nextcloud app (`deploy.sh` does this),
-  *Add phone* shows a QR code that downloads it from `https://<your-nextcloud>/apps/findmyphone/apk`.
+**Nextcloud:** install *Find My Droid* from the app store, or extract `findmydroid-<version>.tar.gz`
+into `custom_apps/` (owned by the web server user) and run `occ app:enable findmydroid`. A memory
+cache (Redis/Valkey) is recommended so a ring reaches the phone in about a second.
 
-Release APKs are signed with one key, SHA-256 certificate digest
-`1a332f2d2b489f7708d089f94ef0c670338557633ca1828199c111736d93e662` (check with `apksigner verify --print-certs`). An APK you build yourself
-with a different key can't update one installed from a release: uninstall and pair again.
+**Phone:** in Nextcloud open *Find My Droid → Add phone*. QR code 1 downloads the APK (from
+`apk/findmydroid.apk` inside the Nextcloud app if you bundled one, otherwise from the latest GitHub
+release; set `apk_url` to change that). QR code 2 pairs the phone.
 
-## Install the Nextcloud app
-
-Copy `nextcloud-app/findmyphone` into your Nextcloud's `custom_apps/` (owned by the web server
-user), then `occ app:enable findmyphone`. To offer the APK from Nextcloud, put it at
-`custom_apps/findmyphone/apk/findmyphone.apk`. A shared cache (Redis/Valkey) is recommended
-so a ring reaches the phone in about a second.
+Release APKs are signed with one key, certificate SHA-256
+`1a332f2d2b489f7708d089f94ef0c670338557633ca1828199c111736d93e662`
+(check with `apksigner verify --print-certs`). F-Droid builds are signed by F-Droid. Builds with
+different keys can't update each other: uninstall, install the other one, then *Pair again*.
 
 ## How it works
 
 * **Pairing.** *Add phone* in Nextcloud makes a device with a random 40-character token (only its
-  SHA-256 is stored). The token goes to the phone once, in a `findmyphone://pair?api=…&token=…` link
+  SHA-256 is stored). The token goes to the phone once, in a `findmydroid://pair?api=…&token=…` link
   (QR code). The phone has no Nextcloud login. The token can only report location and fetch commands.
 * **Reaching the phone.** The phone keeps a long-poll open (`GET /device/poll?wait=25`). A click on
   *Ring* sets a key in the shared cache (Redis/Valkey). The waiting request sees it within about 0.3 s and
@@ -55,40 +67,43 @@ so a ring reaches the phone in about a second.
 ## Settings (occ)
 
 ```
-occ config:app:set findmyphone history_days --value=14 --type=integer
-occ config:app:set findmyphone tile_url --value='https://tiles.example/{z}/{x}/{y}.png'   # default: OpenStreetMap
-occ config:app:set findmyphone tile_attribution --value='© OpenStreetMap contributors'
-occ config:app:set findmyphone tile_proxy --value=false --type=boolean                    # default: true
+occ config:app:set findmydroid history_days --value=14 --type=integer
+occ config:app:set findmydroid tile_url --value='https://tiles.example/{z}/{x}/{y}.png'   # default: OpenStreetMap
+occ config:app:set findmydroid tile_attribution --value='© OpenStreetMap contributors'
+occ config:app:set findmydroid tile_proxy --value=false --type=boolean                    # default: true
+occ config:app:set findmydroid apk_url --value='https://…/findmydroid.apk'                 # default: latest GitHub release
 ```
 
 Map tiles go through Nextcloud: the server fetches them from `tile_url` (OpenStreetMap by default)
 and caches them in app data for 7 days (unused tiles are deleted after 60 days). The tile server
 only sees your Nextcloud server, not the viewer's IP or which map area each user looks at.
-`occ config:app:set findmyphone tile_proxy --value=false --type=boolean` makes browsers fetch
+`occ config:app:set findmydroid tile_proxy --value=false --type=boolean` makes browsers fetch
 tiles from `tile_url` directly instead.
 
-## Build and deploy
+## Build and release
 
 ```
-./deploy.sh            # build APK, bundle it, install into Nextcloud on Kubernetes (NS=nextcloud)
-./deploy.sh --no-apk   # Nextcloud app only
+cd android && ./gradlew assembleRelease     # Android app; needs JDK 21 and the Android SDK (platform 36)
+./tools/package-nextcloud.sh                # Nextcloud app archive → dist/findmydroid-<version>.tar.gz
+./deploy.sh [--no-apk]                      # build, bundle the APK and install into Nextcloud on Kubernetes (NS=nextcloud)
 ```
 
-Building the phone app needs JDK 21 and the Android SDK (platform 36):
-`cd android && ./gradlew assembleRelease`. Release signing reads
-`~/.config/findmyphone/signing.properties` (`storeFile`, `storePassword`, `keyAlias`,
-`keyPassword`, PKCS12). Without it the release APK is built unsigned.
+Release signing reads `~/.config/findmydroid/signing.properties` (`storeFile`, `storePassword`,
+`keyAlias`, `keyPassword`, PKCS12); without it the release APK is built unsigned.
+`package-nextcloud.sh` signs the app for the Nextcloud app store when it finds the app key
+(`~/.config/findmydroid/nextcloud/findmydroid.key`) and Nextcloud's certificate
+(`nextcloud-app/findmydroid.crt`).
 
-The APK is served by the app itself at `/apps/findmyphone/apk` (no login needed, so a fresh
-phone can download it); the *Add phone* dialog shows it as QR code 1. Keep the signing key: a
-phone app signed with a different key can't update in place (uninstall + pair again).
-Bump `versionCode`/`versionName` in `android/app/build.gradle.kts` and `BuildConfigLite.VERSION`
-for each phone release; bump `<version>` in `appinfo/info.xml` for each Nextcloud release
-(then `occ upgrade` if Nextcloud asks for it).
+**A release:** bump `versionCode`/`versionName` in `android/app/build.gradle.kts` and `<version>`
+in `appinfo/info.xml` (same version for both), add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`
+and a section in `nextcloud-app/findmydroid/CHANGELOG.md`, then push a tag `vX.Y.Z`. The *Release*
+workflow builds the signed APK and the archive and publishes the GitHub release (needs the
+`FMD_KEYSTORE_BASE64` and `FMD_KEYSTORE_PASSWORD` secrets, plus `NC_APP_KEY` for app store
+signing). F-Droid picks up new tags by itself.
 
-## Phone setup (GrapheneOS)
+## Phone setup
 
-1. Scan QR 1 → install (allow Vanadium to install apps).
+1. Scan QR 1 → install (allow the browser to install apps).
 2. Scan QR 2 or tap the link on the phone → *Pair*. If the camera only copies the link: open the
    app → *Paste pairing link*.
 3. Work through the checklist in the app: notifications, precise location, **Allow all the
@@ -100,6 +115,6 @@ for each phone release; bump `<version>` in `appinfo/info.xml` for each Nextclou
 ## License
 
 AGPL-3.0-or-later (see `LICENSE`). Bundled: [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause,
-`nextcloud-app/findmyphone/licenses/leaflet-LICENSE`) and
+`nextcloud-app/findmydroid/licenses/leaflet-LICENSE`) and
 [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4 (MIT, header in
 `js/qrcode.js`).

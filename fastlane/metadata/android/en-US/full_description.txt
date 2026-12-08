@@ -1,0 +1,11 @@
+<p><b>⚠ Requires your own Nextcloud server</b> (version 33 or newer) with the <b>Find My Droid</b> Nextcloud app installed (from the Nextcloud app store, or from the source code link below). This Android app does nothing on its own: it is the phone half, and you use it from Nextcloud in a browser.</p>
+<p>Pair the phone with your Nextcloud, and when you can't find it, open Find My Droid in Nextcloud to:</p>
+<ul>
+<li><b>See where it is</b> on a map, live, with the accuracy circle and a trail of recent positions.</li>
+<li><b>Make it ring loudly</b>: a siren at full alarm volume, even when the phone is on silent or vibrate (and through Do Not Disturb if you allow it), with the torch flashing and a big STOP button on the lock screen.</li>
+<li><b>Turn on lost mode</b>: your message (for example a phone number to call) is shown on the phone's screen, and it keeps sending its location until you turn it off.</li>
+<li><b>Let people help</b>: give other users of your Nextcloud permission to locate and ring your phone. You get a notification whenever they do.</li>
+</ul>
+<p>Everything goes through your own Nextcloud server. The app does not use Google Play services, Firebase or any third-party push service, so it works on GrapheneOS and other Android systems without Google. The phone keeps a lightweight connection open to Nextcloud, so a ring arrives within about a second. A battery-saver mode checks in every 15 minutes instead.</p>
+<p>The phone has no Nextcloud login: pairing gives it a token that can only report its location and receive commands for this one phone.</p>
+<p>If your Nextcloud is only reachable from home, set your VPN to always-on so the phone can be found anywhere.</p>

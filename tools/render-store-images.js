@@ -1,0 +1,16 @@
+// Renders the store icon and feature graphic from tools/icon.svg and tools/feature.html.
+// usage: node tools/render-store-images.js   (needs playwright-core and a Chromium; see CHROME below)
+const path = require('path')
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core')
+const out = path.join(__dirname, '..', 'fastlane/metadata/android/en-US/images')
+;(async () => {
+  const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  const p = await b.newPage({ viewport: { width: 512, height: 512 } })
+  await p.goto('file://' + path.join(__dirname, 'icon.svg'))
+  await p.screenshot({ path: path.join(out, 'icon.png') })
+  await p.setViewportSize({ width: 1024, height: 500 })
+  await p.goto('file://' + path.join(__dirname, 'feature.html'))
+  await p.waitForTimeout(300)
+  await p.screenshot({ path: path.join(out, 'featureGraphic.png') })
+  await b.close()
+})()

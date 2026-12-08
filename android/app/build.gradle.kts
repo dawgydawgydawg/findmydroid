@@ -4,24 +4,24 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
-// release signing: ~/.config/findmyphone/signing.properties (never in git)
+// release signing: ~/.config/findmydroid/signing.properties (never in git)
 val signingProps = Properties().apply {
-    val f = file(System.getProperty("user.home") + "/.config/findmyphone/signing.properties")
+    val f = file(System.getProperty("user.home") + "/.config/findmydroid/signing.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
-    namespace = "io.github.dawgydawgydawg.findmyphone"
+    namespace = "io.github.dawgydawgydawg.findmydroid"
     compileSdk {
         version = release(36)
     }
 
     defaultConfig {
-        applicationId = "io.github.dawgydawgydawg.findmyphone"
+        applicationId = "io.github.dawgydawgydawg.findmydroid"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     signingConfigs {
@@ -42,6 +42,10 @@ android {
             // without a signing key the release APK is built unsigned (sign it yourself)
             signingConfig = if (signingProps.isNotEmpty()) signingConfigs.getByName("release") else null
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {

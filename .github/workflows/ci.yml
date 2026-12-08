@@ -1,0 +1,39 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build (unsigned release)
+        run: cd android && ./gradlew --no-daemon assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: findmydroid-unsigned-apk
+          path: android/app/build/outputs/apk/release/*.apk
+
+  nextcloud:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP syntax
+        run: find nextcloud-app -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: info.xml against the app store schema
+        run: |
+          sudo apt-get install -y -qq libxml2-utils >/dev/null
+          curl -fsSL -o /tmp/info.xsd https://apps.nextcloud.com/schema/apps/info.xsd
+          xmllint --noout --schema /tmp/info.xsd nextcloud-app/findmydroid/appinfo/info.xml
+      - name: Package (unsigned)
+        run: ./tools/package-nextcloud.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: findmydroid-nextcloud-app
+          path: dist/*.tar.gz
