@@ -41,8 +41,10 @@ class Api(private val base: String, private val token: String) {
             val code = c.responseCode
             if (code == 401) throw AuthException()
             if (code !in 200..299) {
-                val msg = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
-                throw IOException("Server said HTTP $code" + (msg?.let { ": " + it.take(120) } ?: ""))
+                val raw = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
+                // Nextcloud answers {"message": "..."}; show just that, or the start of a plain-text answer
+                val msg = raw?.let { runCatching { JSONObject(it).optString("message") }.getOrNull() ?: it.take(120) }
+                throw IOException("Server said HTTP $code" + (msg?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""))
             }
             val text = c.inputStream.bufferedReader().use { it.readText() }
             return JSONObject(text)

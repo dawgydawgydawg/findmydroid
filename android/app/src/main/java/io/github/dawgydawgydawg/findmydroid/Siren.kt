@@ -71,6 +71,7 @@ class Siren(private val ctx: Context) {
         runCatching { if (savedVolume >= 0) audio.setStreamVolume(AudioManager.STREAM_ALARM, savedVolume, 0) }
         savedVolume = -1
         runCatching {
+            @android.annotation.SuppressLint("WrongConstant") // savedFilter came from currentInterruptionFilter
             if (savedFilter > 0 && notifications.isNotificationPolicyAccessGranted) notifications.setInterruptionFilter(savedFilter)
         }
         savedFilter = -1
@@ -118,12 +119,17 @@ class Siren(private val ctx: Context) {
     private fun vibrate() {
         runCatching {
             val v = ctx.getSystemService(VibratorManager::class.java)
-            v.vibrate(
-                android.os.CombinedVibration.createParallel(
-                    VibrationEffect.createWaveform(longArrayOf(0, 700, 300), 0)
-                ),
-                android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_ALARM)
-            )
+            val pattern = VibrationEffect.createWaveform(longArrayOf(0, 700, 300), 0)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                v.vibrate(
+                    android.os.CombinedVibration.createParallel(pattern),
+                    android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_ALARM)
+                )
+            } else {
+                // Android 12: VibrationAttributes.createForUsage doesn't exist yet
+                @Suppress("DEPRECATION")
+                v.defaultVibrator.vibrate(pattern, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+            }
         }
     }
 

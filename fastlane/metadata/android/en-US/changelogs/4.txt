@@ -1,0 +1,4 @@
+* Status card and a colour-coded connection history, in Nextcloud colours.
+* Notification says "Connected to your-server" instead of "Ready".
+* Shows "Connected" within seconds of starting.
+* Android 12: vibrates while ringing; notification check fixed.

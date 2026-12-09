@@ -59,7 +59,9 @@ class GuardService : Service() {
         } catch (e: Exception) {
             // Android refuses background starts unless battery use is "Unrestricted"
             Log.w(TAG, "could not start service: $e")
-            Prefs(ctx).lastError = "Android blocked the background service. Set battery use to Unrestricted."
+            val msg = "Android blocked the background service. Set battery use to Unrestricted."
+            Prefs(ctx).lastError = msg
+            History.add(ctx, History.Kind.ERROR, msg)
             false
         }
     }
@@ -81,6 +83,9 @@ class GuardService : Service() {
     private val results = ConcurrentLinkedQueue<JSONObject>()
     @Volatile private var lastSent = 0L
     @Volatile private var stateDirty = false
+
+    /** true after the last call to Nextcloud worked, false after one failed, null before the first */
+    @Volatile var online: Boolean? = null; private set
 
     val ringing get() = siren.playing
     val tracking get() = trackingUntil > System.currentTimeMillis()
@@ -105,7 +110,7 @@ class GuardService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         goForeground()
         when (intent?.action) {
-            ACTION_STOP_RING -> stopRing("Stopped on the phone")
+            ACTION_STOP_RING -> stopRing("stopped on the phone")
             ACTION_TEST_RING -> startRing(5, null, null)
             ACTION_LOCATE_NOW -> worker.execute { sendLocationNow(fresh = true) }
             ACTION_APPLY_STATE -> intent.getStringExtra(EXTRA_STATE)?.let { s ->
@@ -117,6 +122,10 @@ class GuardService : Service() {
     }
 
     override fun onDestroy() {
+        if (online == true && prefs.paired) {
+            History.add(this, History.Kind.INFO,
+                if (prefs.instant) "Connection to ${prefs.serverName} closed" else "Battery saver: connection closed, checking in every 15 min")
+        }
         running = false
         instance = null
         pollThread?.interrupt()
@@ -151,9 +160,11 @@ class GuardService : Service() {
                     prefs.lastLocationSent = System.currentTimeMillis() // don't queue it twice
                     worker.execute { sendLocationNow(fresh = true) }
                 }
-                val state = api.poll(25, prefs.instant)
+                // a quick first call after starting or after an error, so the app shows "Connected" right away
+                val state = api.poll(if (online == true) 25 else 0, prefs.instant)
                 prefs.lastContact = System.currentTimeMillis()
                 prefs.lastError = null
+                connectionWorked()
                 applyState(state)
                 backoff = 2_000L
             } catch (e: Api.AuthException) {
@@ -162,7 +173,7 @@ class GuardService : Service() {
             } catch (e: InterruptedException) {
                 return
             } catch (e: Exception) {
-                prefs.lastError = "Can't reach Nextcloud: ${e.message ?: e.javaClass.simpleName}"
+                connectionFailed(e)
                 onChange?.invoke()
                 try { Thread.sleep(backoff) } catch (ie: InterruptedException) { return }
                 backoff = (backoff * 2).coerceAtMost(60_000L)
@@ -170,7 +181,24 @@ class GuardService : Service() {
         }
     }
 
+    private fun connectionWorked() {
+        if (online == true) return
+        online = true
+        History.add(this, History.Kind.OK, "Connected to ${prefs.serverName}")
+        refreshNotification()
+    }
+
+    private fun connectionFailed(e: Exception) {
+        val why = e.message ?: e.javaClass.simpleName
+        prefs.lastError = "Can't reach Nextcloud: $why"
+        val was = online
+        online = false
+        History.add(this, History.Kind.ERROR, "Can't reach ${prefs.serverName}: $why")
+        if (was != false) refreshNotification()
+    }
+
     private fun lostPairing(msg: String?) {
+        History.add(this, History.Kind.ERROR, msg ?: "No longer paired")
         prefs.lastError = msg
         siren.stop()
         prefs.unpair()
@@ -204,15 +232,18 @@ class GuardService : Service() {
                 when (c.optString("type")) {
                     "ring" -> startRing(c.optInt("seconds", 300), c.optString("message").ifBlank { null }, id)
                     "stop" -> {
-                        stopRing("Stopped from Nextcloud")
+                        stopRing("stopped from Nextcloud")
                         result(id, true, "Stopped")
                     }
                     "track" -> {
                         val secs = c.optInt("seconds", 600)
-                        if (secs > 0) startTracking(secs) else stopTracking()
+                        if (secs > 0) startTracking(secs) else stopTracking("Live location sharing stopped from Nextcloud")
                         result(id, true, if (secs > 0) "Sharing live location for ${secs / 60} min" else "Live tracking stopped")
                     }
-                    else -> result(id, false, "This app version doesn't know '${c.optString("type")}'")
+                    else -> {
+                        History.add(this, History.Kind.WARN, "Unknown request from Nextcloud: ${c.optString("type")}. Update the app?")
+                        result(id, false, "This app version doesn't know '${c.optString("type")}'")
+                    }
                 }
             } catch (e: Exception) {
                 result(id, false, e.message ?: e.javaClass.simpleName)
@@ -230,10 +261,12 @@ class GuardService : Service() {
 
     private fun startRing(seconds: Int, message: String?, id: Long?) {
         val secs = seconds.coerceIn(5, 1800)
+        History.add(this, History.Kind.ACTION,
+            if (id == null) "Test ring ($secs s)" else "Ringing, requested from Nextcloud (${duration(secs)})")
         ringingUntil = System.currentTimeMillis() + secs * 1000L
         siren.start()
         ringStopTask?.cancel(false)
-        ringStopTask = worker.schedule({ stopRing("Rang for ${secs / 60} min ${secs % 60} s, nobody stopped it") }, secs.toLong(), TimeUnit.SECONDS)
+        ringStopTask = worker.schedule({ stopRing("rang for ${duration(secs)}, nobody stopped it") }, secs.toLong(), TimeUnit.SECONDS)
         showAlert(message)
         goForeground()
         result(id, true, "Ringing at full volume")
@@ -250,6 +283,7 @@ class GuardService : Service() {
         goForeground()
         if (was) {
             Log.i(TAG, reason)
+            History.add(this, History.Kind.INFO, "Ringing ended: $reason")
             stateDirty = true
             worker.execute { runCatching { flush() } }
         }
@@ -257,13 +291,15 @@ class GuardService : Service() {
     }
 
     private fun startTracking(seconds: Int) {
+        History.add(this, History.Kind.ACTION, "Sharing live location for ${duration(seconds)}")
         trackingUntil = System.currentTimeMillis() + seconds * 1000L
         updateLocationUpdates()
         goForeground()
         worker.execute { sendLocationNow(fresh = false) }
     }
 
-    private fun stopTracking() {
+    private fun stopTracking(why: String) {
+        if (trackingUntil != 0L) History.add(this, History.Kind.INFO, why)
         trackingUntil = 0
         stateDirty = true
         updateLocationUpdates()
@@ -271,6 +307,10 @@ class GuardService : Service() {
     }
 
     private fun applyLost(on: Boolean, message: String) {
+        if (on != prefs.lostMode) {
+            History.add(this, if (on) History.Kind.WARN else History.Kind.INFO,
+                if (on) "Lost mode turned on from Nextcloud" else "Lost mode turned off")
+        }
         prefs.lostMode = on
         prefs.lostMessage = message
         updateLocationUpdates()
@@ -304,7 +344,7 @@ class GuardService : Service() {
     /** every 5 s: end tracking when due, send queued fixes at the current pace */
     private fun tick() {
         try {
-            if (trackingUntil != 0L && !tracking) stopTracking()
+            if (trackingUntil != 0L && !tracking) stopTracking("Live location sharing ended")
             val pace = updatesInterval.takeIf { it > 0 } ?: Long.MAX_VALUE
             val due = fixes.isNotEmpty() && System.currentTimeMillis() - lastSent >= pace - 500
             if (due || stateDirty || results.isNotEmpty()) flush()
@@ -317,9 +357,15 @@ class GuardService : Service() {
         val loc = (if (fresh) Locator.current(this, 30_000) else null) ?: Locator.lastKnown(this)
         val (batt, _) = Locator.battery(this)
         if (loc != null) fixes.add(Locator.toJson(loc, batt))
-        if (flush()) prefs.lastLocationSent = System.currentTimeMillis()
-        if (fresh && loc == null && !Locator.locationEnabled(this)) {
-            prefs.lastError = "Location is switched off on this phone"
+        val sent = flush()
+        if (sent) prefs.lastLocationSent = System.currentTimeMillis()
+        when {
+            sent && loc != null -> History.add(this, History.Kind.OK, "Location sent to Nextcloud")
+            loc == null && fresh && !Locator.locationEnabled(this) -> {
+                prefs.lastError = "Location is switched off on this phone"
+                History.add(this, History.Kind.WARN, "No location: location is switched off on this phone")
+            }
+            loc == null -> History.add(this, History.Kind.WARN, "No location fix available")
         }
     }
 
@@ -350,6 +396,7 @@ class GuardService : Service() {
             lastSent = System.currentTimeMillis()
             prefs.lastContact = lastSent
             if (locs.length() > 0) prefs.lastLocationSent = lastSent
+            connectionWorked()
             applyState(answer)
             true
         } catch (e: Api.AuthException) {
@@ -360,7 +407,7 @@ class GuardService : Service() {
             sentFixes.forEach { fixes.add(it) }
             sentResults.forEach { results.add(it) }
             stateDirty = true
-            prefs.lastError = "Can't reach Nextcloud: ${e.message ?: e.javaClass.simpleName}"
+            connectionFailed(e)
             false
         }
     }
@@ -382,11 +429,14 @@ class GuardService : Service() {
 
     private fun statusNotification(): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val server = prefs.serverName.ifBlank { "Nextcloud" }
         val text = when {
             ringing -> "Ringing — tap Stop to silence"
-            prefs.lostMode -> "Lost mode is on: sharing location"
-            tracking -> "Sharing live location with Nextcloud"
-            else -> "Ready. Nextcloud can locate and ring this phone."
+            prefs.lostMode -> "Lost mode is on: sharing location with $server"
+            tracking -> "Sharing live location with $server"
+            online == true -> "Connected to $server"
+            online == false -> "Can't reach $server. Retrying…"
+            else -> "Connecting to $server…"
         }
         val b = NotificationCompat.Builder(this, App.CH_GUARD)
             .setSmallIcon(R.drawable.ic_notif)
@@ -398,6 +448,23 @@ class GuardService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
         if (ringing) b.addAction(0, "Stop ringing", stopRingIntent())
         return b.build()
+    }
+
+    /** redraws the standby notification, e.g. when the connection comes or goes */
+    private fun refreshNotification() {
+        post(NOTIF_ID, statusNotification())
+    }
+
+    /** shows a notification, unless notifications are off for the app (Android 13+: permission not granted) */
+    private fun post(id: Int, n: Notification) {
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) return
+        runCatching { NotificationManagerCompat.from(this).notify(id, n) }
+    }
+
+    private fun duration(secs: Int) = when {
+        secs < 60 -> "$secs s"
+        secs % 60 == 0 -> "${secs / 60} min"
+        else -> "${secs / 60} min ${secs % 60} s"
     }
 
     private fun stopRingIntent(): PendingIntent = PendingIntent.getService(
@@ -428,7 +495,7 @@ class GuardService : Service() {
             .setContentIntent(pi)
             .setFullScreenIntent(pi, true)
         if (ringing) b.addAction(0, "Stop ringing", stopRingIntent())
-        runCatching { NotificationManagerCompat.from(this).notify(ALERT_NOTIF_ID, b.build()) }
+        post(ALERT_NOTIF_ID, b.build())
     }
 
     private fun notifyInfo(title: String, text: String) {
@@ -440,6 +507,6 @@ class GuardService : Service() {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(this).notify(3, n) }
+        post(3, n)
     }
 }

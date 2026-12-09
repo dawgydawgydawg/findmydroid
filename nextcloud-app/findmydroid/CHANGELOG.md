@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.0 – 2026-12-08
+
+### Added
+- Android: a status card in Nextcloud colours (green connected, amber connecting, red not
+  connected, blue battery saver), and a connection history box: connects and drop-outs, rings,
+  live location, lost mode and locations sent, colour-coded, newest first, with *Clear history*.
+  It stays on the phone (no coordinates, excluded from backups).
+- Android: Nextcloud-blue header and buttons.
+
+### Changed
+- Android: the standby notification says *Connected to cloud.example.com* (your server) instead of
+  *Ready*, and *Can't reach … Retrying…* while the server is out of reach.
+- Android: the app shows *Connected* within seconds of starting instead of after the first 25 s
+  wait; server errors show Nextcloud's message instead of raw JSON.
+
+### Fixed
+- Android 12: the phone now vibrates while ringing, and the notification checklist item no longer
+  stays at ✗ (that permission only exists from Android 13).
+
 ## 1.1.1 – 2026-12-08
 
 ### Added

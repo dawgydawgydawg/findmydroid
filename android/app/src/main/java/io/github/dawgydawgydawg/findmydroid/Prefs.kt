@@ -59,4 +59,12 @@ class Prefs(context: Context) {
 
     val serverHost: String
         get() = api?.let { runCatching { android.net.Uri.parse(it).host }.getOrNull() } ?: ""
+
+    /** the server as people write it: host, plus the port if it isn't the default (no https://) */
+    val serverName: String
+        get() {
+            val u = api?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() } ?: return ""
+            val host = u.host ?: return ""
+            return if (u.port > 0 && u.port != 443) "$host:${u.port}" else host
+        }
 }

@@ -35,14 +35,19 @@ class HeartbeatWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             prefs.lastContact = System.currentTimeMillis()
             if (loc != null) prefs.lastLocationSent = prefs.lastContact
             prefs.lastError = null
+            History.add(ctx, History.Kind.OK,
+                if (loc != null) "Checked in with ${prefs.serverName}, location sent" else "Checked in with ${prefs.serverName} (no location fix)")
             val hasWork = (answer.optJSONArray("commands")?.length() ?: 0) > 0 || answer.optBoolean("lostMode")
             if (hasWork) GuardService.start(ctx, GuardService.ACTION_APPLY_STATE, answer.toString())
             Result.success()
         } catch (e: Api.AuthException) {
             prefs.lastError = e.message
+            History.add(ctx, History.Kind.ERROR, e.message ?: "No longer paired")
             Result.success()
         } catch (e: Exception) {
-            prefs.lastError = "Can't reach Nextcloud: ${e.message ?: e.javaClass.simpleName}"
+            val why = e.message ?: e.javaClass.simpleName
+            prefs.lastError = "Can't reach Nextcloud: $why"
+            History.add(ctx, History.Kind.ERROR, "Can't reach ${prefs.serverName}: $why")
             Result.retry()
         }
     }

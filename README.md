@@ -19,7 +19,7 @@ The Android app does nothing on its own: it needs a Nextcloud server with the Ne
 
 | Before pairing | Pairing | Paired | Ringing (lock screen) |
 |---|---|---|---|
-| <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1_setup.png" width="200" alt="The app before pairing"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2_pair.png" width="200" alt="Pairing with a Nextcloud server"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3_paired.png" width="200" alt="Paired, setup checklist complete"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4_ringing.png" width="200" alt="Full-screen alert while ringing"> |
+| <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1_setup.png" width="200" alt="The app before pairing"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2_pair.png" width="200" alt="Pairing with a Nextcloud server"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3_paired.png" width="200" alt="Paired: connection status and history"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4_ringing.png" width="200" alt="Full-screen alert while ringing"> |
 
 <img src="screenshots/nextcloud-add-phone.png" width="49%" alt="Adding a phone in Nextcloud"> <img src="screenshots/nextcloud-dashboard.png" width="49%" alt="The Nextcloud dashboard widget">
 
@@ -70,6 +70,10 @@ that same signed APK. The GitHub and F-Droid builds are interchangeable and upda
   locate and use lost mode. The owner gets a Nextcloud notification when they do. Only the owner
   can rename, re-pair, delete or manage helpers. The user search follows the "share only with
   group members" setting.
+* **On the phone.** The app shows its connection status, and a *Connection history* of the last
+  150 events (connects and drop-outs, rings, live location, lost mode, locations sent), colour-coded
+  and newest first. The history stays on the phone: no coordinates, not in backups, *Clear history*
+  wipes it. The standby notification reads *Connected to your-server*.
 * **Retention.** Hourly job: location history kept `history_days` (default 7), commands not
   picked up within 1 h expire, command log kept 30 days.
 
