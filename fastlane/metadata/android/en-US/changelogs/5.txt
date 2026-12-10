@@ -1,0 +1,1 @@
+* No changes to the app. Release that brings the Nextcloud app to the Nextcloud app store.

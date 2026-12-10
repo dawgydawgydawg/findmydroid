@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 – 2026-12-10
+
+### Changed
+- The Nextcloud app is code-signed with its Nextcloud app store certificate (first release for the
+  app store). No changes to the Android app.
+
 ## 1.2.0 – 2026-12-08
 
 ### Added
