@@ -21,9 +21,9 @@ Their review notes:
 
 Both apps already link to GitHub. Add each store page as soon as its listing is live:
 
-- Android: in `android/app/src/main/java/io/github/dawgydawgydawg/findmydroid/Links.kt`, set `FDROID` and `NEXTCLOUD_STORE`.
-- Nextcloud: in `nextcloud-app/findmydroid/lib/Controller/PageController.php`, set `LINK_FDROID` and `LINK_NEXTCLOUD_STORE`.
-- README table: replace "(pending)" with the links.
+- Nextcloud app store: DONE 2026-12-10 (https://apps.nextcloud.com/apps/findmydroid; in the apps from the release after 1.2.1).
+- F-Droid: in `android/app/src/main/java/io/github/dawgydawgydawg/findmydroid/Links.kt` set `FDROID`, in
+  `nextcloud-app/findmydroid/lib/Controller/PageController.php` set `LINK_FDROID`, and replace "F-Droid (pending)" in the README table.
 
 ## Android: scan the pairing QR code inside the app
 

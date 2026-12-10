@@ -4,6 +4,7 @@
 # Repository secrets:
 #   FMD_KEYSTORE_BASE64, FMD_KEYSTORE_PASSWORD  APK signing key (PKCS12, base64) and its password
 #   NC_APP_KEY                                  optional: Nextcloud app store private key (PEM); signs the archive
+#   NC_APPSTORE_TOKEN                           optional: apps.nextcloud.com API token; uploads the release to the store
 name: Release
 on:
   push:
@@ -84,3 +85,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$TAG" --verify-tag --title "Find My Droid $VERSION" --notes-file notes.md dist/*
+
+      - name: Upload to the Nextcloud app store
+        env:
+          NC_APPSTORE_TOKEN: ${{ secrets.NC_APPSTORE_TOKEN }}
+        run: |
+          sig=dist/findmydroid-$VERSION.tar.gz.sig
+          if [ -z "$NC_APPSTORE_TOKEN" ] || [ ! -f "$sig" ]; then
+            echo "no NC_APPSTORE_TOKEN or unsigned archive: upload by hand at https://apps.nextcloud.com/developer/apps/releases/new"
+            exit 0
+          fi
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/findmydroid-${VERSION}.tar.gz"
+          jq -n --arg d "$url" --arg s "$(cat "$sig")" '{download: $d, signature: $s, nightly: false}' > upload.json
+          curl -sS --fail-with-body -X POST https://apps.nextcloud.com/api/v1/apps/releases \
+            -H "Authorization: Token $NC_APPSTORE_TOKEN" -H 'Content-Type: application/json' --data @upload.json

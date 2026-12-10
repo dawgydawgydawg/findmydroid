@@ -4,7 +4,7 @@ package io.github.dawgydawgydawg.findmydroid
 object Links {
     const val GITHUB = "https://github.com/dawgydawgydawg/findmydroid"
     val FDROID: String? = null // "https://f-droid.org/packages/io.github.dawgydawgydawg.findmydroid/"
-    val NEXTCLOUD_STORE: String? = null // "https://apps.nextcloud.com/apps/findmydroid"
+    val NEXTCLOUD_STORE: String? = "https://apps.nextcloud.com/apps/findmydroid"
 
     /**
      * This phone's page in the Nextcloud app, from the pairing data:

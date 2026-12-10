@@ -28,7 +28,7 @@ class PageController extends Controller {
 	/** project and store pages shown in the sidebar; fill in a store page once the listing is live, null hides it */
 	public const LINK_GITHUB = 'https://github.com/dawgydawgydawg/findmydroid';
 	public const LINK_FDROID = null; // 'https://f-droid.org/packages/io.github.dawgydawgydawg.findmydroid/'
-	public const LINK_NEXTCLOUD_STORE = null; // 'https://apps.nextcloud.com/apps/findmydroid'
+	public const LINK_NEXTCLOUD_STORE = 'https://apps.nextcloud.com/apps/findmydroid';
 
 	public function __construct(
 		IRequest $request,

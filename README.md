@@ -10,7 +10,7 @@ It has two parts, and you need both:
 
 | Part | What it is | Get it |
 |---|---|---|
-| **Nextcloud app** `findmydroid` | the web page you use to find the phone (Nextcloud 33–35) | Nextcloud app store (pending), or the `.tar.gz` from [releases](https://github.com/dawgydawgydawg/findmydroid/releases/latest) |
+| **Nextcloud app** `findmydroid` | the web page you use to find the phone (Nextcloud 33–35) | [Nextcloud app store](https://apps.nextcloud.com/apps/findmydroid), or the `.tar.gz` from [releases](https://github.com/dawgydawgydawg/findmydroid/releases/latest) |
 | **Android app** `io.github.dawgydawgydawg.findmydroid` | runs on the phone (Android 12+, no Google services needed, works on GrapheneOS) | F-Droid (pending), or `findmydroid.apk` from [releases](https://github.com/dawgydawgydawg/findmydroid/releases/latest) |
 
 The Android app does nothing on its own: it needs a Nextcloud server with the Nextcloud app.
@@ -35,7 +35,7 @@ deploy.sh                    build the APK, bundle it into the Nextcloud app, in
 
 ## Install
 
-**Nextcloud:** install *Find My Droid* from the app store, or extract `findmydroid-<version>.tar.gz`
+**Nextcloud:** install *Find My Droid* from the [app store](https://apps.nextcloud.com/apps/findmydroid) (Apps → search “Find My Droid”), or extract `findmydroid-<version>.tar.gz`
 into `custom_apps/` (owned by the web server user) and run `occ app:enable findmydroid`. A memory
 cache (Redis/Valkey) is recommended so a ring reaches the phone in about a second.
 
@@ -112,7 +112,10 @@ in `appinfo/info.xml` (same version for both), add `fastlane/metadata/android/en
 and a section in `nextcloud-app/findmydroid/CHANGELOG.md`, then push a tag `vX.Y.Z`. The *Release*
 workflow builds the signed APK and the archive and publishes the GitHub release (needs the
 `FMD_KEYSTORE_BASE64` and `FMD_KEYSTORE_PASSWORD` secrets, plus `NC_APP_KEY` for app store
-signing). F-Droid picks up new tags by itself and only publishes once the release APK is up,
+signing). With an `NC_APPSTORE_TOKEN` secret (apps.nextcloud.com → Account → API token) it also
+uploads the release to the Nextcloud app store; without it, upload by hand at
+https://apps.nextcloud.com/developer/apps/releases/new with the `.tar.gz` URL and the contents of
+its `.sig` file. F-Droid picks up new tags by itself and only publishes once the release APK is up,
 so never edit a release APK by hand: F-Droid would no longer match it. Keep the build reproducible
 (no timestamps, no machine-specific paths). To check before tagging, follow *F-Droid resubmission*
 in BACKLOG.md.
