@@ -4,18 +4,25 @@ on:
     branches: [main]
   pull_request:
 
+# least privilege: jobs only read the repository unless they say otherwise
+permissions:
+  contents: read
+
 jobs:
   android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: 21
-      - name: Build (unsigned release)
-        run: cd android && ./gradlew --no-daemon assembleRelease
-      - uses: actions/upload-artifact@v4
+      - name: Build (unsigned release) and lint
+        run: cd android && ./gradlew --no-daemon assembleRelease lintRelease
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: findmydroid-unsigned-apk
           path: android/app/build/outputs/apk/release/*.apk
@@ -23,17 +30,68 @@ jobs:
   nextcloud:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: PHP syntax
-        run: find nextcloud-app -name '*.php' -print0 | xargs -0 -n1 php -l
+        run: find nextcloud-app -name '*.php' -not -path '*/vendor/*' -print0 | xargs -0 -n1 php -l
+      - name: Third-party files match their upstream releases
+        run: sha256sum -c tools/vendor.sha256
       - name: info.xml against the app store schema
         run: |
           sudo apt-get install -y -qq libxml2-utils >/dev/null
           curl -fsSL -o /tmp/info.xsd https://apps.nextcloud.com/schema/apps/info.xsd
           xmllint --noout --schema /tmp/info.xsd nextcloud-app/findmydroid/appinfo/info.xml
+      - name: Psalm (types) and taint analysis (user input reaching SQL, HTML, shell, files, URLs)
+        working-directory: nextcloud-app/findmydroid
+        run: |
+          composer install --no-interaction --no-progress
+          vendor/bin/psalm --no-cache --threads=2 --no-progress
+          vendor/bin/psalm --no-cache --threads=1 --no-progress --taint-analysis
       - name: Package (unsigned)
-        run: ./tools/package-nextcloud.sh
-      - uses: actions/upload-artifact@v4
+        run: |
+          rm -rf nextcloud-app/findmydroid/vendor
+          ./tools/package-nextcloud.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: findmydroid-nextcloud-app
           path: dist/*.tar.gz
+
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: java-kotlin
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        if: matrix.language == 'java-kotlin'
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+          # the vendored libraries are checked against upstream by checksum instead
+          config: |
+            paths-ignore:
+              - nextcloud-app/findmydroid/js/leaflet.js
+              - nextcloud-app/findmydroid/js/qrcode.js
+      - name: Build
+        if: matrix.build-mode == 'manual'
+        run: cd android && ./gradlew --no-daemon assembleRelease
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}

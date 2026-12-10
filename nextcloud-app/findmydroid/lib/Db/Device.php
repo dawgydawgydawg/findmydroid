@@ -13,6 +13,10 @@ use OCP\AppFramework\Db\Entity;
  * @method void setName(string $v)
  * @method ?string getTokenHash()
  * @method void setTokenHash(?string $v)
+ * @method ?string getNextTokenHash()
+ * @method void setNextTokenHash(?string $v)
+ * @method ?int getTokenIssuedAt()
+ * @method void setTokenIssuedAt(?int $v)
  * @method int getCreatedAt()
  * @method void setCreatedAt(int $v)
  * @method ?int getPairedAt()
@@ -52,6 +56,8 @@ class Device extends Entity {
 	protected $ownerUid = '';
 	protected $name = '';
 	protected $tokenHash;
+	protected $nextTokenHash;
+	protected $tokenIssuedAt;
 	protected $createdAt = 0;
 	protected $pairedAt;
 	protected $lastContact;
@@ -74,6 +80,7 @@ class Device extends Entity {
 		$this->addType('id', 'integer');
 		$this->addType('createdAt', 'integer');
 		$this->addType('pairedAt', 'integer');
+		$this->addType('tokenIssuedAt', 'integer');
 		$this->addType('lastContact', 'integer');
 		$this->addType('battery', 'integer');
 		$this->addType('charging', 'integer');

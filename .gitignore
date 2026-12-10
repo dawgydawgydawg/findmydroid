@@ -1,3 +1,4 @@
 nextcloud-app/findmydroid/apk/
 *.apk
 dist/
+nextcloud-app/findmydroid/vendor/

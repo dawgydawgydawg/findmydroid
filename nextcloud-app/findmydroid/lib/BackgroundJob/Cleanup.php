@@ -16,7 +16,7 @@ use OCP\Files\IAppData;
 use OCP\Files\NotFoundException;
 use OCP\IAppConfig;
 
-/** hourly: drops location history past its keep time (default 7 days) and stale commands; daily: old cached map tiles */
+/** hourly: drops location history past its keep time (default 7 days) and stale commands; and keeps the map tile cache under its cap */
 class Cleanup extends TimedJob {
 	public function __construct(
 		ITimeFactory $time,
@@ -32,20 +32,34 @@ class Cleanup extends TimedJob {
 
 	protected function run($argument): void {
 		$now = $this->time->getTime();
-		$days = max(1, $this->appConfig->getValueInt(Application::APP_ID, 'history_days', 7));
-		$this->locations->deleteOlderThan($now - $days * 86400);
+		$days = max(0, min(DeviceService::MAX_HISTORY_DAYS, $this->appConfig->getValueInt(Application::APP_ID, 'history_days', DeviceService::DEFAULT_HISTORY_DAYS)));
+		// history_days = 0: keep no history at all (only the phone's last known position, stored with the phone)
+		$this->locations->deleteOlderThan($days === 0 ? $now + 1 : $now - $days * 86400);
 		$this->commands->expirePendingBefore($now - DeviceService::COMMAND_TTL);
 		$this->commands->deleteOlderThan($now - 30 * 86400);
 
-		if ($now - $this->appConfig->getValueInt(Application::APP_ID, 'tiles_pruned_at', 0) > 86400) {
-			$this->appConfig->setValueInt(Application::APP_ID, 'tiles_pruned_at', $now);
-			try {
-				foreach ($this->appData->getFolder(TileController::FOLDER)->getDirectoryListing() as $file) {
-					if ($file->getMTime() < $now - TileController::KEEP) {
-						$file->delete();
-					}
-				}
-			} catch (NotFoundException) {
+		$this->pruneTiles($now);
+	}
+
+	/** deletes tiles unused for KEEP, then the oldest above MAX_CACHED (down to 90% of it) */
+	private function pruneTiles(int $now): void {
+		try {
+			$files = $this->appData->getFolder(TileController::FOLDER)->getDirectoryListing();
+		} catch (NotFoundException) {
+			return;
+		}
+		$kept = [];
+		foreach ($files as $file) {
+			if ($file->getMTime() < $now - TileController::KEEP) {
+				$file->delete();
+			} else {
+				$kept[] = $file;
+			}
+		}
+		if (count($kept) > TileController::MAX_CACHED) {
+			usort($kept, static fn ($a, $b) => $a->getMTime() <=> $b->getMTime());
+			foreach (array_slice($kept, 0, count($kept) - intdiv(TileController::MAX_CACHED * 9, 10)) as $file) {
+				$file->delete();
 			}
 		}
 	}

@@ -47,3 +47,21 @@ Today the unpaired screen offers only **Paste pairing link**. The phone should b
 - Check that `fdroid scanner` reports no non-free dependencies.
 - Check that the APK grows only by a reasonable amount.
 - Bump versionCode and add a fastlane changelog.
+
+## Security: next steps
+
+*From the 1.3.0 security review (2026-12-10). The design and the reasons are in docs/security.md.*
+
+- **Hardware-backed device keys.** Replace bearer tokens with a key pair generated in the phone's
+  Android Keystore, attested at pairing and used to sign each request. Do this before any device
+  management (MDM) feature, and plan a fallback for phones whose Keystore misbehaves.
+- **Commands signed off the server.** Do this before adding any destructive command (lock, wipe):
+  - the admin signs each command with a key the server doesn't hold, for example WebAuthn or a
+    hardware key;
+  - the phone verifies the signature;
+  - destructive commands get a re-authentication, a delay and a cancel window.
+- **Show pairing details in the web UI.** Show paired-at, the model and the time of the last token
+  swap per phone, so an owner can spot a pairing they didn't make.
+- **CI: run the throwaway-Nextcloud security tests.** The checks for token rotation, pairing expiry,
+  access control, helper rules, fix budget, tile guard, long-poll takeover and audit entries were run
+  by hand for 1.3.0. Turn them into a PHPUnit or integration job.

@@ -35,7 +35,20 @@
 		return document.head.dataset.requesttoken || (window.OC && window.OC.requestToken) || ''
 	}
 
-	async function api(method, path, body) {
+	// Nextcloud asks for the password again before sensitive actions (adding a phone, a new pairing code,
+	// adding a helper, removing a phone). Its own dialog does the asking; then the request is sent again.
+	function confirmPassword() {
+		return new Promise((resolve, reject) => {
+			const pc = window.OC && window.OC.PasswordConfirmation
+			if (!pc || typeof pc.requirePasswordConfirmation !== 'function') {
+				reject(new Error(t('Please confirm your password: reload the page and try again.')))
+				return
+			}
+			pc.requirePasswordConfirmation(resolve, {}, () => reject(new Error(t('Password not confirmed'))))
+		})
+	}
+
+	async function api(method, path, body, retried) {
 		const opts = { method, headers: { requesttoken: token(), 'OCS-APIRequest': 'true', Accept: 'application/json' } }
 		if (body !== undefined) {
 			opts.headers['Content-Type'] = 'application/json'
@@ -44,6 +57,10 @@
 		const r = await fetch(BASE + path, opts)
 		let data = {}
 		try { data = await r.json() } catch (e) { /* empty */ }
+		if (r.status === 403 && !retried && /password confirmation/i.test(data.message || '')) {
+			await confirmPassword()
+			return api(method, path, body, true)
+		}
 		if (!r.ok) throw new Error(data.error || data.message || ('HTTP ' + r.status))
 		return data
 	}
@@ -461,7 +478,7 @@
 					el('p', { class: 'fmp-small' }, t('Scan this with the phone camera and open it with Find My Droid. On the phone itself, tap:'), ' ', el('a', { href: pairing.link, text: t('pair this phone') }), '.'),
 				),
 			),
-			el('p', { class: 'fmp-small fmp-muted', text: t('The pairing code is shown only now. Anyone who has it can pretend to be this phone, so don\'t share it. If you lose it, use "Pair again".') }),
+			el('p', { class: 'fmp-small fmp-muted', text: t('The pairing code is shown only now and expires after 1 hour. Don\'t share it: until the phone uses it, anyone who has it could pair in its place. If it expires, use "Pair again".') }),
 			el('details', { class: 'fmp-small' }, el('summary', {}, t('Can\'t scan? Copy the pairing link')),
 				el('input', { type: 'text', readonly: true, value: pairing.link, class: 'fmp-copy', onfocus: e => e.target.select() })),
 			el('div', { class: 'fmp-row fmp-row-end' }, el('button', { type: 'button', class: 'fmp-btn fmp-btn-primary', onclick: () => { closeDialog(); refresh() } }, t('Done'))),

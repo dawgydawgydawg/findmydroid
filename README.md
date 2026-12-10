@@ -68,27 +68,61 @@ that same signed APK. The GitHub and F-Droid builds are interchangeable and upda
   chosen time, and puts volume, DND and torch back afterwards.
 * **Helpers.** The owner adds Nextcloud users per phone. Helpers see the location and can ring,
   locate and use lost mode. The owner gets a Nextcloud notification when they do. Only the owner
-  can rename, re-pair, delete or manage helpers. The user search follows the "share only with
-  group members" setting.
+  can rename, re-pair, delete or manage helpers. Finding and adding helpers uses Nextcloud's own
+  people search, so all of the server's sharing rules apply (group-only sharing, user enumeration
+  limits).
 * **On the phone.** The app shows its connection status, and a *Connection history* of the last
   150 events (connects and drop-outs, rings, live location, lost mode, locations sent), colour-coded
   and newest first. The history stays on the phone: no coordinates, not in backups, *Clear history*
   wipes it. The standby notification reads *Connected to your-server*.
-* **Retention.** Hourly job: location history kept `history_days` (default 7), commands not
-  picked up within 1 h expire, command log kept 30 days.
+* **Retention.** Hourly job: location history kept `history_days` (default 7, `0` = keep only
+  the last known position), commands not picked up within 1 h expire, command log kept 30 days.
+  Location history is part of your database backups: choose `history_days` with that in mind.
+
+## Security
+
+The threat model and every defense are written up in [docs/security.md](docs/security.md). To
+report a vulnerability privately, see [SECURITY.md](SECURITY.md). In short:
+* **Pairing:**
+  * Pairing codes expire after 1 hour.
+  * The phone swaps its code for a fresh token as soon as it connects, and again every time its
+    connection opens.
+  * The owner is notified of every pairing.
+* **Phone tokens:**
+  * The server stores only hashes.
+  * Guesses are throttled.
+  * A token can only report for its own phone: no login, no files.
+* **Password check:** Nextcloud asks for the password again before adding a phone, making a new
+  pairing code, adding a helper or removing a phone. SSO accounts are exempt; their identity
+  provider's policy applies.
+* **Audit log:** pairing, helpers, ringing, tracking and lost mode go to Nextcloud's audit log.
+  The `admin_audit` app records them only when Nextcloud's `loglevel` is `1` (info) or lower.
+* **Server limits:**
+  * map tiles: only from the admin's `tile_url`, local addresses refused unless allowed, images
+    only, size-capped cache;
+  * capped location reports per phone;
+  * one open connection per phone.
+* **The phone app:**
+  * HTTPS with system certificate authorities only;
+  * it checks every limit itself and refuses oversized answers;
+  * no backups;
+  * no device admin, SMS, microphone, camera, contacts or file access.
 
 ## Settings (occ)
 
 ```
-occ config:app:set findmydroid history_days --value=14 --type=integer
+occ config:app:set findmydroid history_days --value=14 --type=integer                     # 0 = no history, only the last position
 occ config:app:set findmydroid tile_url --value='https://tiles.example/{z}/{x}/{y}.png'   # default: OpenStreetMap
 occ config:app:set findmydroid tile_attribution --value='© OpenStreetMap contributors'
 occ config:app:set findmydroid tile_proxy --value=false --type=boolean                    # default: true
+occ config:app:set findmydroid tile_allow_local --value=true --type=boolean               # default: false (tile_url on your own network)
 occ config:app:set findmydroid apk_url --value='https://…/findmydroid.apk'                 # default: latest GitHub release
 ```
 
 Map tiles go through Nextcloud: the server fetches them from `tile_url` (OpenStreetMap by default)
-and caches them in app data for 7 days (unused tiles are deleted after 60 days). The tile server
+and caches them in app data for 7 days (unused tiles are deleted after 60 days, and the cache is
+kept under 20,000 tiles). A `tile_url` on a local or private address is refused unless
+`tile_allow_local` is on. Only PNG, JPEG and WebP images up to 512 KB are accepted. The tile server
 only sees your Nextcloud server, not the viewer's IP or which map area each user looks at.
 `occ config:app:set findmydroid tile_proxy --value=false --type=boolean` makes browsers fetch
 tiles from `tile_url` directly instead.

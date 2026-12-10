@@ -32,6 +32,10 @@ class GuardService : Service() {
 
     companion object {
         private const val TAG = "FindMyDroid"
+        /** the same limits the server enforces, checked again on the phone */
+        const val MAX_RING_SECONDS = 1800
+        const val MAX_TRACK_SECONDS = 3600
+        const val MAX_MESSAGE = 500
         const val ACTION_START = "start"
         const val ACTION_STOP_RING = "stop_ring"
         const val ACTION_TEST_RING = "test_ring"
@@ -149,6 +153,7 @@ class GuardService : Service() {
 
     private fun pollLoop() {
         var backoff = 2_000L
+        var rotated = false
         while (running) {
             if (!needed()) {
                 stopSelf()
@@ -156,6 +161,21 @@ class GuardService : Service() {
             }
             val api = Api.from(prefs) ?: return
             try {
+                if (!rotated) {
+                    // every time the connection opens, swap the token for a fresh one (servers from 1.3.0)
+                    val answer = api.hello(
+                        JSONObject()
+                            .put("model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+                            .put("appVersion", BuildConfig.VERSION_NAME)
+                            .put("instant", prefs.instant)
+                    )
+                    Api.freshToken(answer, api.token)?.let { prefs.token = it }
+                    rotated = true
+                    prefs.lastContact = System.currentTimeMillis()
+                    connectionWorked()
+                    applyState(answer)
+                    continue
+                }
                 if (System.currentTimeMillis() - prefs.lastLocationSent > HEARTBEAT_MS) {
                     prefs.lastLocationSent = System.currentTimeMillis() // don't queue it twice
                     worker.execute { sendLocationNow(fresh = true) }
@@ -168,6 +188,7 @@ class GuardService : Service() {
                 applyState(state)
                 backoff = 2_000L
             } catch (e: Api.AuthException) {
+                if (api.token != prefs.token) continue // the token was just swapped for a fresh one: retry with it
                 lostPairing(e.message)
                 return
             } catch (e: InterruptedException) {
@@ -221,7 +242,7 @@ class GuardService : Service() {
         }
         if (s.has("lostMode")) {
             val lost = s.optBoolean("lostMode")
-            val msg = if (s.isNull("lostMessage")) "" else s.optString("lostMessage")
+            val msg = if (s.isNull("lostMessage")) "" else s.optString("lostMessage").take(MAX_MESSAGE)
             if (lost != prefs.lostMode || msg != prefs.lostMessage) applyLost(lost, msg)
         }
         val cmds = s.optJSONArray("commands") ?: JSONArray()
@@ -230,13 +251,14 @@ class GuardService : Service() {
             val id = c.optLong("id")
             try {
                 when (c.optString("type")) {
-                    "ring" -> startRing(c.optInt("seconds", 300), c.optString("message").ifBlank { null }, id)
+                    // the phone checks limits itself too, whatever the server sends
+                    "ring" -> startRing(c.optInt("seconds", 300).coerceIn(5, MAX_RING_SECONDS), c.optString("message").take(MAX_MESSAGE).ifBlank { null }, id)
                     "stop" -> {
                         stopRing("stopped from Nextcloud")
                         result(id, true, "Stopped")
                     }
                     "track" -> {
-                        val secs = c.optInt("seconds", 600)
+                        val secs = c.optInt("seconds", 600).coerceIn(0, MAX_TRACK_SECONDS)
                         if (secs > 0) startTracking(secs) else stopTracking("Live location sharing stopped from Nextcloud")
                         result(id, true, if (secs > 0) "Sharing live location for ${secs / 60} min" else "Live tracking stopped")
                     }
@@ -400,7 +422,14 @@ class GuardService : Service() {
             applyState(answer)
             true
         } catch (e: Api.AuthException) {
-            lostPairing(e.message)
+            if (api.token != prefs.token) {
+                // the token was swapped for a fresh one while this was on its way: send it all again
+                sentFixes.forEach { fixes.add(it) }
+                sentResults.forEach { results.add(it) }
+                stateDirty = true
+            } else {
+                lostPairing(e.message)
+            }
             false
         } catch (e: Exception) {
             // keep them for the next try

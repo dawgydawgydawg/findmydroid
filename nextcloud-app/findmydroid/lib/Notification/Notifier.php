@@ -44,17 +44,23 @@ class Notifier implements INotifier {
 			'track' => $l->t('{user} is locating your phone {device}'),
 			'lost_on' => $l->t('{user} turned on lost mode for your phone {device}'),
 			'lost_off' => $l->t('{user} turned off lost mode for your phone {device}'),
+			'paired' => $l->t('A phone ({model}) was just paired as {device}. If that wasn\'t you, make a new pairing code for it.'),
 		];
 		$subject = $notification->getSubject();
 		if (!isset($texts[$subject])) {
 			throw new UnknownNotificationException();
 		}
 		$rich = $texts[$subject];
-		$notification->setRichSubject($rich, [
-			'user' => ['type' => 'user', 'id' => $actorUid, 'name' => $actorName],
-			'device' => ['type' => 'highlight', 'id' => (string)($p['deviceId'] ?? '0'), 'name' => $device],
-		]);
-		$notification->setParsedSubject(str_replace(['{user}', '{device}'], [$actorName, '"' . $device . '"'], $rich));
+		$model = (string)($p['model'] ?? '') ?: $l->t('unknown model');
+		$params = ['device' => ['type' => 'highlight', 'id' => (string)($p['deviceId'] ?? '0'), 'name' => $device]];
+		if (str_contains($rich, '{user}')) {
+			$params['user'] = ['type' => 'user', 'id' => $actorUid, 'name' => $actorName];
+		}
+		if (str_contains($rich, '{model}')) {
+			$params['model'] = ['type' => 'highlight', 'id' => 'model', 'name' => $model];
+		}
+		$notification->setRichSubject($rich, $params);
+		$notification->setParsedSubject(str_replace(['{user}', '{device}', '{model}'], [$actorName, '"' . $device . '"', $model], $rich));
 		$notification->setLink($this->urlGenerator->linkToRouteAbsolute('findmydroid.page.index') . '#device-' . (int)($p['deviceId'] ?? 0));
 		$notification->setIcon($this->urlGenerator->getAbsoluteURL($this->urlGenerator->imagePath(Application::APP_ID, 'app-dark.svg')));
 		return $notification;

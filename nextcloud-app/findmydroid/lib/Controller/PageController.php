@@ -69,9 +69,10 @@ class PageController extends Controller {
 		]);
 
 		$csp = new ContentSecurityPolicy();
-		if (!$proxy) {
-			$host = parse_url($tiles, PHP_URL_SCHEME) . '://' . str_replace(['{s}.', '{s}'], ['*.', '*'], (string)parse_url($tiles, PHP_URL_HOST));
-			$csp->addAllowedImageDomain($host);
+		$scheme = parse_url($tiles, PHP_URL_SCHEME);
+		$tileHost = parse_url($tiles, PHP_URL_HOST);
+		if (!$proxy && is_string($scheme) && is_string($tileHost)) {
+			$csp->addAllowedImageDomain($scheme . '://' . str_replace(['{s}.', '{s}'], ['*.', '*'], $tileHost));
 		}
 		$csp->addAllowedImageDomain('data:');
 		$csp->addAllowedImageDomain('blob:');

@@ -17,7 +17,8 @@ POD=$(kubectl -n $NS get pod -l app.kubernetes.io/name=nextcloud,app.kubernetes.
 [ -n "$POD" ] || POD=$(kubectl -n $NS get pods -o name | grep -E '^pod/nextcloud-[0-9a-f]+-' | head -1 | cut -d/ -f2)
 echo "deploying to $POD"
 # stage, then swap in one move so Nextcloud never sees a half-copied app
-tar -C nextcloud-app -cf - findmydroid | kubectl -n $NS exec -i "$POD" -c nextcloud -- sh -c '
+# development tools (vendor/, composer, psalm) are never deployed
+tar -C nextcloud-app --exclude=findmydroid/vendor --exclude=findmydroid/composer.json --exclude=findmydroid/composer.lock --exclude=findmydroid/psalm.xml -cf - findmydroid | kubectl -n $NS exec -i "$POD" -c nextcloud -- sh -c '
   set -e; cd /var/www/html/custom_apps
   rm -rf .findmydroid-new && mkdir .findmydroid-new && tar -C .findmydroid-new -xf - --no-same-owner
   chown -R www-data:www-data .findmydroid-new

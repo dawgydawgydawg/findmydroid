@@ -13,9 +13,10 @@ class Prefs(context: Context) {
         get() = p.getString("api", null)
         set(v) = p.edit { putString("api", v) }
 
+    /** written synchronously: a fresh token must be on disk before it is first used (that retires the old one) */
     var token: String?
         get() = p.getString("token", null)
-        set(v) = p.edit { putString("token", v) }
+        set(v) = p.edit(commit = true) { putString("token", v) }
 
     val paired: Boolean get() = !api.isNullOrEmpty() && !token.isNullOrEmpty()
 

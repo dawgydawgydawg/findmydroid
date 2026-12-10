@@ -10,15 +10,15 @@ use OCA\FindMyDroid\Service\NotFoundException;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\PasswordConfirmationRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Utility\ITimeFactory;
-use OCP\IGroupManager;
+use OCP\Collaboration\Collaborators\ISearch;
 use OCP\IRequest;
-use OCP\IUser;
 use OCP\IUserManager;
 use OCP\IUserSession;
-use OCP\Share\IManager as IShareManager;
+use OCP\Share\IShare;
 
 class ApiController extends Controller {
 	public function __construct(
@@ -26,8 +26,7 @@ class ApiController extends Controller {
 		private DeviceService $service,
 		private IUserSession $userSession,
 		private IUserManager $userManager,
-		private IGroupManager $groupManager,
-		private IShareManager $shareManager,
+		private ISearch $collaboratorSearch,
 		private ITimeFactory $time,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -61,6 +60,7 @@ class ApiController extends Controller {
 	}
 
 	#[NoAdminRequired]
+	#[PasswordConfirmationRequired]
 	#[UserRateLimit(limit: 20, period: 3600)]
 	public function createDevice(string $name = ''): JSONResponse {
 		try {
@@ -80,18 +80,20 @@ class ApiController extends Controller {
 	}
 
 	#[NoAdminRequired]
+	#[PasswordConfirmationRequired]
 	public function deleteDevice(int $id): JSONResponse {
 		return $this->withDevice($id, true, function ($d) {
-			$this->service->delete($d);
+			$this->service->delete($d, $this->uid());
 			return ['ok' => true];
 		});
 	}
 
 	#[NoAdminRequired]
+	#[PasswordConfirmationRequired]
 	#[UserRateLimit(limit: 20, period: 3600)]
 	public function newPairing(int $id): JSONResponse {
 		return $this->withDevice($id, true, function ($d) {
-			$token = $this->service->newToken($d);
+			$token = $this->service->newToken($d, $this->uid());
 			return ['pairing' => ['token' => $token, 'link' => $this->service->pairingLink($token)]];
 		});
 	}
@@ -134,9 +136,20 @@ class ApiController extends Controller {
 		});
 	}
 
+	/** only people this user could also find in the helper search (the server's sharing rules apply) */
 	#[NoAdminRequired]
+	#[PasswordConfirmationRequired]
+	#[UserRateLimit(limit: 30, period: 3600)]
 	public function addHelper(int $id, string $uid = ''): JSONResponse {
-		return $this->withDevice($id, true, fn ($d) => $this->service->addHelper($d, $uid, $this->uid()));
+		return $this->withDevice($id, true, function ($d) use ($uid) {
+			$uid = trim($uid);
+			$findable = array_filter($this->findUsers($uid), fn (array $u) => $u['uid'] === $uid);
+			if ($uid === '' || $findable === []) {
+				// the same answer whether the account doesn't exist or isn't visible to this user
+				throw new \InvalidArgumentException('No one with that name can be added');
+			}
+			return $this->service->addHelper($d, $uid, $this->uid());
+		});
 	}
 
 	/** the owner removes a helper, or a helper removes themselves */
@@ -146,34 +159,37 @@ class ApiController extends Controller {
 			if ($role !== DeviceService::ROLE_OWNER && $uid !== $this->uid()) {
 				return new JSONResponse(['error' => 'Only the owner can do this'], Http::STATUS_FORBIDDEN);
 			}
-			$this->service->removeHelper($d, $uid);
+			$this->service->removeHelper($d, $uid, $this->uid());
 			return ['ok' => true];
 		});
 	}
 
-	/** people to pick as helpers; follows the server's sharing rules (group-only sharing) */
+	/** people to pick as helpers: Nextcloud's own share search, so all of the server's sharing and enumeration rules apply */
 	#[NoAdminRequired]
+	#[UserRateLimit(limit: 300, period: 300)]
 	public function searchUsers(string $search = ''): JSONResponse {
-		$me = $this->userSession->getUser();
-		$search = trim($search);
-		if ($me === null || mb_strlen($search) < 1) {
-			return new JSONResponse(['users' => []]);
+		return new JSONResponse(['users' => array_slice($this->findUsers(trim($search)), 0, 10)]);
+	}
+
+	/** @return list<array{uid: string, name: string}> */
+	private function findUsers(string $search): array {
+		$me = $this->uid();
+		if ($me === '' || $search === '' || mb_strlen($search) > 255) {
+			return [];
 		}
-		$found = $this->userManager->searchDisplayName($search, 20);
-		if ($this->shareManager->shareWithGroupMembersOnly()) {
-			$mine = $this->groupManager->getUserGroupIds($me);
-			$found = array_filter($found, fn (IUser $u) => count(array_intersect($mine, $this->groupManager->getUserGroupIds($u))) > 0);
-		}
+		[$result] = $this->collaboratorSearch->search($search, [IShare::TYPE_USER], false, 20, 0);
 		$out = [];
-		foreach ($found as $u) {
-			if ($u->getUID() === $me->getUID() || !$u->isEnabled()) {
+		foreach (array_merge($result['exact']['users'] ?? [], $result['users'] ?? []) as $entry) {
+			$uid = (string)($entry['value']['shareWith'] ?? '');
+			if ($uid === '' || $uid === $me || isset($out[$uid])) {
 				continue;
 			}
-			$out[] = ['uid' => $u->getUID(), 'name' => $u->getDisplayName()];
-			if (count($out) >= 10) {
-				break;
+			$user = $this->userManager->get($uid);
+			if ($user === null || !$user->isEnabled()) {
+				continue;
 			}
+			$out[$uid] = ['uid' => $uid, 'name' => $user->getDisplayName()];
 		}
-		return new JSONResponse(['users' => $out]);
+		return array_values($out);
 	}
 }

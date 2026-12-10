@@ -1,0 +1,5 @@
+Security hardening:
+• The pairing code is swapped for a fresh token as soon as the phone pairs, and again whenever the connection opens.
+• HTTPS with system certificate authorities only.
+• Ring and tracking times are capped on the phone too, and oversized server answers are refused.
+• The Pair button ignores taps that come through another app's overlay.

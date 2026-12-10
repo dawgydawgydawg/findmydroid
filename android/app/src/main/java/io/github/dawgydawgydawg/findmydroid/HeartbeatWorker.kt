@@ -41,6 +41,7 @@ class HeartbeatWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             if (hasWork) GuardService.start(ctx, GuardService.ACTION_APPLY_STATE, answer.toString())
             Result.success()
         } catch (e: Api.AuthException) {
+            if (api.token != prefs.token) return Result.success() // swapped for a fresh token meanwhile
             prefs.lastError = e.message
             History.add(ctx, History.Kind.ERROR, e.message ?: "No longer paired")
             Result.success()

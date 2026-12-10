@@ -31,6 +31,10 @@ class TileController extends Controller {
 	/** cached tiles not used for this long are deleted by the cleanup job */
 	public const KEEP = 60 * 86400;
 	public const FOLDER = 'tiles';
+	/** a tile larger than this is refused (real tiles are 5-50 KB) */
+	public const MAX_BYTES = 512 * 1024;
+	/** most tiles kept in the cache; the hourly cleanup job deletes the oldest above this */
+	public const MAX_CACHED = 20000;
 	public const USER_AGENT = 'FindMyDroid-Nextcloud/1.0 (+https://github.com/dawgydawgydawg/findmydroid)';
 
 	public function __construct(
@@ -46,7 +50,7 @@ class TileController extends Controller {
 
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
-	#[UserRateLimit(limit: 3000, period: 300)]
+	#[UserRateLimit(limit: 1200, period: 300)]
 	public function tile(int $z, int $x, int $y): Response {
 		$this->session->close();
 		if ($z < 0 || $z > 19 || $x < 0 || $y < 0 || $x >= (1 << $z) || $y >= (1 << $z)) {
@@ -58,7 +62,7 @@ class TileController extends Controller {
 		try {
 			$cached = $folder->getFile($name);
 			if (time() - $cached->getMTime() < self::MAX_AGE) {
-				return $this->png($cached->getContent());
+				return $this->image($cached->getContent());
 			}
 		} catch (NotFoundException) {
 		}
@@ -68,13 +72,19 @@ class TileController extends Controller {
 		try {
 			$res = $this->clientService->newClient()->get($url, [
 				'timeout' => 10,
+				'stream' => true,
 				'headers' => ['User-Agent' => self::USER_AGENT, 'Accept' => 'image/png,image/*'],
-				// tile_url is set by the admin and may point at a tile server on the local network
-				'nextcloud' => ['allow_local_address' => true],
+				// only when the admin opts in may tile_url point at the local network (otherwise Nextcloud
+				// refuses local and private addresses, also after redirects)
+				'nextcloud' => ['allow_local_address' => $this->appConfig->getValueBool(Application::APP_ID, 'tile_allow_local', false)],
 			]);
-			$body = (string)$res->getBody();
-			if ($body === '') {
-				throw new \RuntimeException('empty tile');
+			$stream = $res->getBody();
+			if ($stream === null) {
+				throw new \RuntimeException('empty answer');
+			}
+			$body = $this->readLimited($stream);
+			if (self::imageType($body) === null) {
+				throw new \RuntimeException('not a PNG, JPEG or WebP image');
 			}
 			try {
 				$cached ??= $folder->newFile($name);
@@ -82,18 +92,57 @@ class TileController extends Controller {
 			} catch (\Throwable $e) {
 				$this->logger->warning('Find My Droid: could not cache map tile: ' . $e->getMessage());
 			}
-			return $this->png($body);
+			return $this->image($body);
 		} catch (\Throwable $e) {
 			$this->logger->warning('Find My Droid: map tile server error for ' . $name . ': ' . $e->getMessage());
 			if ($cached !== null) {
-				return $this->png($cached->getContent()); // stale is better than nothing
+				return $this->image($cached->getContent()); // stale is better than nothing
 			}
 			return new DataDisplayResponse('', Http::STATUS_BAD_GATEWAY);
 		}
 	}
 
-	private function png(string $data): DataDisplayResponse {
-		$r = new DataDisplayResponse($data, Http::STATUS_OK, ['Content-Type' => 'image/png']);
+	/** @param resource|string $body */
+	private function readLimited($body): string {
+		if (is_string($body)) {
+			$data = $body;
+		} else {
+			$data = '';
+			while (!feof($body) && strlen($data) <= self::MAX_BYTES) {
+				$chunk = fread($body, 65536);
+				if ($chunk === false) {
+					break;
+				}
+				$data .= $chunk;
+			}
+			fclose($body);
+		}
+		if (strlen($data) > self::MAX_BYTES) {
+			throw new \RuntimeException('tile larger than ' . self::MAX_BYTES . ' bytes');
+		}
+		return $data;
+	}
+
+	/** the image type from its first bytes (never trusts the tile server's Content-Type) */
+	public static function imageType(string $data): ?string {
+		if (str_starts_with($data, "\x89PNG\r\n\x1a\n")) {
+			return 'image/png';
+		}
+		if (str_starts_with($data, "\xFF\xD8\xFF")) {
+			return 'image/jpeg';
+		}
+		if (strlen($data) >= 12 && str_starts_with($data, 'RIFF') && substr($data, 8, 4) === 'WEBP') {
+			return 'image/webp';
+		}
+		return null;
+	}
+
+	private function image(string $data): DataDisplayResponse {
+		$type = self::imageType($data);
+		if ($type === null) {
+			return new DataDisplayResponse('', Http::STATUS_BAD_GATEWAY);
+		}
+		$r = new DataDisplayResponse($data, Http::STATUS_OK, ['Content-Type' => $type]);
 		$r->cacheFor(86400);
 		return $r;
 	}

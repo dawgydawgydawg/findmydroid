@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.3.0 – 2026-12-10
+
+Security hardening. The design is written up in docs/security.md. Every server works with older phone
+apps, and the reverse.
+
+### Added
+- Pairing codes expire after 1 hour if no phone uses them.
+- The phone swaps its pairing code for a fresh token as soon as it pairs, and again every time its
+  connection opens. A copy of an old pairing code is worthless.
+- The owner gets a Nextcloud notification whenever a phone pairs, with its model.
+- Nextcloud asks for the password again before adding a phone, making a new pairing code, adding a
+  helper or removing a phone. SSO accounts are exempt.
+- Audit log entries (`admin_audit` app) for pairing, re-pairing, removing phones, helpers, ringing,
+  tracking and lost mode.
+- `history_days` can be `0`: only the last known position is kept, no history.
+- `tile_allow_local` setting: needed for a `tile_url` on a local or private address.
+- SECURITY.md (private vulnerability reports) and docs/security.md (threat model).
+
+### Changed
+- Helper search and adding helpers use Nextcloud's own people search, so all sharing and user
+  enumeration rules apply. Adding someone you can't find gives the same answer as adding someone
+  who doesn't exist.
+- Map tiles:
+  - local and private addresses are refused unless `tile_allow_local` is on;
+  - only PNG, JPEG and WebP images up to 512 KB are accepted;
+  - the cache is capped at 20,000 tiles;
+  - a lower per-user rate limit.
+- Location reports are capped at 3,600 stored fixes per phone per hour, and fixes older than the
+  history window are dropped.
+- One open connection per phone: a new one ends the previous one.
+- Android:
+  - HTTPS with system certificate authorities only, enforced by Android's network security config;
+  - server answers over 1 MB are refused;
+  - ring and tracking times and lost-mode messages are capped on the phone too;
+  - the Pair button ignores taps that come through another app's overlay.
+
+### Fixed
+- Requests over 1 MB to the phone API are ignored instead of read into memory.
+
 ## 1.2.2 – 2026-12-10
 
 ### Added

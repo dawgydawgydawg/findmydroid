@@ -16,7 +16,9 @@ use OCA\FindMyDroid\Db\LocationMapper;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\ICache;
+use OCP\IAppConfig;
 use OCP\ICacheFactory;
+use OCP\IMemcache;
 use OCP\IDBConnection;
 use OCP\IURLGenerator;
 use OCP\IUserManager;
@@ -33,6 +35,13 @@ class DeviceService {
 	public const MAX_TRACK_SECONDS = 3600;
 	/** a phone with an always-on connection polls at least this often */
 	public const INSTANT_STALE_AFTER = 120;
+	/** a pairing code that no phone has used within this time stops working */
+	public const PAIRING_TTL = 3600;
+	/** most location fixes stored per phone per hour (live tracking sends far fewer) */
+	public const MAX_FIXES_PER_HOUR = 3600;
+	/** default and range of the admin setting history_days; 0 keeps only the last known position */
+	public const DEFAULT_HISTORY_DAYS = 7;
+	public const MAX_HISTORY_DAYS = 365;
 
 	private ICache $cache;
 	private bool $cacheIsShared;
@@ -48,6 +57,8 @@ class DeviceService {
 		private IURLGenerator $urlGenerator,
 		private INotificationManager $notifications,
 		private IDBConnection $db,
+		private IAppConfig $appConfig,
+		private Audit $audit,
 		ICacheFactory $cacheFactory,
 	) {
 		$this->cache = $cacheFactory->createDistributed(Application::APP_ID);
@@ -75,7 +86,11 @@ class DeviceService {
 		throw new NotFoundException();
 	}
 
-	/** @return Device|null the device a phone's token belongs to */
+	/**
+	 * The device a phone's token belongs to, or null.
+	 * Accepts the current token, or the fresh one last handed to the phone: using the fresh one retires the
+	 * old one. A pairing code (a token of a phone that never connected) expires after PAIRING_TTL.
+	 */
 	public function authenticateDevice(string $token): ?Device {
 		if (!preg_match('/^(\d{1,18})\.([A-Za-z0-9]{40})$/', trim($token), $m)) {
 			return null;
@@ -85,9 +100,26 @@ class DeviceService {
 		} catch (DoesNotExistException) {
 			return null;
 		}
-		$hash = $device->getTokenHash();
-		if ($hash === null || !hash_equals($hash, hash('sha256', $m[2]))) {
+		$given = hash('sha256', $m[2]);
+		$current = $device->getTokenHash();
+		$next = $device->getNextTokenHash();
+		// compare against both every time, so timing doesn't tell which one matched
+		$isCurrent = $current !== null && hash_equals($current, $given);
+		$isNext = $next !== null && hash_equals($next, $given);
+		if ($isNext) {
+			$device->setTokenHash($next);
+			$device->setNextTokenHash(null);
+			$device->setTokenIssuedAt($this->time->getTime());
+			return $this->devices->update($device);
+		}
+		if (!$isCurrent) {
 			return null;
+		}
+		if ($device->getPairedAt() === null) {
+			$issued = $device->getTokenIssuedAt();
+			if ($issued === null || $this->time->getTime() - $issued > self::PAIRING_TTL) {
+				return null; // pairing code expired
+			}
 		}
 		return $device;
 	}
@@ -176,22 +208,40 @@ class DeviceService {
 		$d->setName($this->cleanName($name));
 		$d->setCreatedAt($this->time->getTime());
 		$d = $this->devices->insert($d);
-		$token = $this->newToken($d);
+		$token = $this->newToken($d, $owner);
 		return [$d, $token];
 	}
 
-	/** makes a new pairing token; the old one stops working at once */
-	public function newToken(Device $d): string {
-		$secret = $this->random->generate(40, ISecureRandom::CHAR_ALPHANUMERIC);
+	/** makes a new pairing code; the phone's old token stops working at once */
+	public function newToken(Device $d, string $actor): string {
+		$this->audit->log($actor, $d->getPairedAt() === null && $d->getTokenIssuedAt() === null ? 'created a pairing code' : 'made a new pairing code (the old token stops working)', $d);
+		$secret = $this->secret();
 		$d->setTokenHash(hash('sha256', $secret));
+		$d->setNextTokenHash(null);
+		$d->setTokenIssuedAt($this->time->getTime());
 		$d->setPairedAt(null);
 		$this->devices->update($d);
 		return $d->getId() . '.' . $secret;
 	}
 
+	/**
+	 * A fresh token for a phone that asked for one. The current token keeps working until the phone
+	 * first uses the fresh one, so a reply lost on the way never locks the phone out.
+	 */
+	public function rotateToken(Device $d): string {
+		$secret = $this->secret();
+		$d->setNextTokenHash(hash('sha256', $secret));
+		$this->devices->update($d);
+		return $d->getId() . '.' . $secret;
+	}
+
+	private function secret(): string {
+		return $this->random->generate(40, ISecureRandom::CHAR_ALPHANUMERIC);
+	}
+
 	public function pairingLink(string $token): string {
 		$poll = $this->urlGenerator->linkToRouteAbsolute('findmydroid.device_api.poll');
-		$api = preg_replace('#/poll$#', '', $poll);
+		$api = preg_replace('#/poll$#', '', $poll) ?? $poll;
 		return 'findmydroid://pair?api=' . rawurlencode($api) . '&token=' . rawurlencode($token);
 	}
 
@@ -200,7 +250,11 @@ class DeviceService {
 		return $this->devices->update($d);
 	}
 
-	public function delete(Device $d): void {
+	/** $actor null: the owner's account is being deleted */
+	public function delete(Device $d, ?string $actor = null): void {
+		if ($actor !== null) {
+			$this->audit->log($actor, 'removed the phone and its history', $d);
+		}
 		$this->db->beginTransaction();
 		try {
 			$this->locations->deleteByDevice($d->getId());
@@ -242,11 +296,13 @@ class DeviceService {
 			$h->setCreatedAt($this->time->getTime());
 			$this->helpers->insert($h);
 			$this->notify($uid, $d, 'helper_added', ['actor' => $actor]);
+			$this->audit->log($actor, 'added helper ' . $uid, $d);
 		}
 		return ['uid' => $uid, 'name' => $user->getDisplayName()];
 	}
 
-	public function removeHelper(Device $d, string $uid): void {
+	public function removeHelper(Device $d, string $uid, string $actor): void {
+		$this->audit->log($actor, 'removed helper ' . $uid, $d);
 		$this->helpers->deleteOne($d->getId(), $uid);
 		$n = $this->notifications->createNotification();
 		$n->setApp(Application::APP_ID)->setUser($uid)->setObject('device', (string)$d->getId());
@@ -274,6 +330,7 @@ class DeviceService {
 	}
 
 	public function setLostMode(Device $d, bool $on, string $message, string $actor): Device {
+		$this->audit->log($actor, $on ? 'turned on lost mode' : 'turned off lost mode', $d);
 		$d->setLostMode($on ? 1 : 0);
 		$d->setLostMessage($on ? $this->cleanMessage($message) : null);
 		$d = $this->devices->update($d);
@@ -288,12 +345,13 @@ class DeviceService {
 		$c = new Command();
 		$c->setDeviceId($d->getId());
 		$c->setType($type);
-		$c->setPayload(json_encode($payload));
+		$c->setPayload(json_encode($payload, JSON_THROW_ON_ERROR));
 		$c->setIssuedBy($actor);
 		$c->setStatus(Command::STATUS_PENDING);
 		$c->setCreatedAt($this->time->getTime());
 		$c = $this->commands->insert($c);
 		$this->wake($d);
+		$this->audit->log($actor, 'sent command ' . $type, $d, $payload === [] ? [] : ['details' => json_encode(array_diff_key($payload, ['message' => 1]), JSON_THROW_ON_ERROR)]);
 		if ($actor !== $d->getOwnerUid() && in_array($type, ['ring', 'track'], true)) {
 			$this->notify($d->getOwnerUid(), $d, $type, ['actor' => $actor]);
 		}
@@ -321,14 +379,49 @@ class DeviceService {
 		$this->cache->set($this->wakeKey($d), uniqid('', true), 300);
 	}
 
-	public function hello(Device $d, array $info): array {
-		if ($d->getPairedAt() === null) {
+	/** a phone (re)connects; with $rotate it gets a fresh token in the reply, as "token" */
+	public function hello(Device $d, array $info, bool $rotate = false): array {
+		$firstContact = $d->getPairedAt() === null;
+		if ($firstContact) {
 			$d->setPairedAt($this->time->getTime());
 		}
 		$this->applyInfo($d, $info);
 		$d->setLastContact($this->time->getTime());
 		$this->devices->update($d);
-		return $this->phoneState($d);
+		if ($firstContact) {
+			// tell the owner, so a pairing they didn't make stands out
+			$this->notify($d->getOwnerUid(), $d, 'paired', ['model' => (string)($d->getModel() ?? '')]);
+			$this->audit->log('phone', 'paired', $d, ['model' => $d->getModel() ?? 'unknown']);
+		}
+		$state = $this->phoneState($d);
+		if ($rotate) {
+			$state['token'] = $this->rotateToken($d);
+		}
+		return $state;
+	}
+
+	public function historyDays(): int {
+		$days = $this->appConfig->getValueInt(Application::APP_ID, 'history_days', self::DEFAULT_HISTORY_DAYS);
+		return max(0, min(self::MAX_HISTORY_DAYS, $days));
+	}
+
+	/** how many more fixes this phone may store this hour; counts them as used */
+	private function takeFixBudget(Device $d, int $wanted, int $now): int {
+		if ($wanted <= 0) {
+			return 0;
+		}
+		if ($this->cacheIsShared && $this->cache instanceof IMemcache) {
+			$key = 'fixes-' . $d->getId() . '-' . intdiv($now, 3600);
+			$used = $this->cache->inc($key, $wanted);
+			if (is_int($used)) {
+				if ($used === $wanted) {
+					$this->cache->set($key, $used, 3700); // first use this hour: give the counter an expiry
+				}
+				return max(0, min($wanted, self::MAX_FIXES_PER_HOUR - ($used - $wanted)));
+			}
+		}
+		$used = $this->locations->countReceivedSince($d->getId(), $now - 3600);
+		return max(0, min($wanted, self::MAX_FIXES_PER_HOUR - $used));
 	}
 
 	/**
@@ -340,15 +433,28 @@ class DeviceService {
 		$this->applyInfo($d, $data);
 
 		$fixes = is_array($data['locations'] ?? null) ? array_slice($data['locations'], -500) : [];
+		$days = $this->historyDays();
+		// fixes older than the history window would be pruned within the hour anyway; with no history, keep the newest only
+		$oldest = $now - max(1, $days) * 86400;
+		$valid = [];
 		$newest = null;
 		foreach ($fixes as $fix) {
 			$loc = $this->toLocation($d, $fix, $now);
 			if ($loc === null) {
 				continue;
 			}
-			$this->locations->insert($loc);
 			if ($newest === null || $loc->getFixAt() >= $newest->getFixAt()) {
 				$newest = $loc;
+			}
+			if ($loc->getFixAt() >= $oldest) {
+				$valid[] = $loc;
+			}
+		}
+		if ($days > 0 && $valid !== []) {
+			// keep the newest fixes when over budget
+			usort($valid, static fn (Location $a, Location $b) => $b->getFixAt() <=> $a->getFixAt());
+			foreach (array_slice($valid, 0, $this->takeFixBudget($d, count($valid), $now)) as $loc) {
+				$this->locations->insert($loc);
 			}
 		}
 		if ($newest !== null && ($d->getLastFixAt() === null || $newest->getFixAt() >= $d->getLastFixAt())) {
@@ -391,13 +497,22 @@ class DeviceService {
 
 		$key = $this->wakeKey($d);
 		$seen = $this->cache->get($key);
+		// one long-poll per phone: a newer one ends this one, so a phone (or a stolen token) can't hold many PHP workers
+		$pollKey = 'poll-' . $d->getId();
+		$me = $this->secret();
+		if ($this->cacheIsShared) {
+			$this->cache->set($pollKey, $me, 120);
+		}
 		// without a shared cache (Redis/Valkey) fall back to asking the database every 2 seconds
 		$dbEvery = $this->cacheIsShared ? 10.0 : 2.0;
-		$deadline = microtime(true) + $wait;
+		$deadline = microtime(true) + (float)$wait;
 		$lastDbCheck = 0.0;
 		while (true) {
 			if ($this->cache->get($key) !== $seen) {
 				break;
+			}
+			if ($this->cacheIsShared && $this->cache->get($pollKey) !== $me) {
+				break; // a newer poll from this phone took over
 			}
 			if (microtime(true) - $lastDbCheck >= $dbEvery) {
 				if ($this->hasPending($d)) {

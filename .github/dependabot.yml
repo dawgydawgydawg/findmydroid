@@ -1,0 +1,15 @@
+# Proposes updates (as pull requests) for the few things this project depends on.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+  - package-ecosystem: composer
+    directory: /nextcloud-app/findmydroid
+    schedule:
+      interval: monthly

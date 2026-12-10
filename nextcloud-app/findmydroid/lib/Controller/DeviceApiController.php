@@ -33,7 +33,7 @@ class DeviceApiController extends Controller {
 	private function device(): ?Device {
 		// a phone never needs the PHP session; release it so a long-poll blocks nothing
 		$this->session->close();
-		return $this->service->authenticateDevice((string)$this->request->getHeader('X-FindMyDroid-Token'));
+		return $this->service->authenticateDevice($this->request->getHeader('X-FindMyDroid-Token'));
 	}
 
 	private function denied(): JSONResponse {
@@ -42,8 +42,12 @@ class DeviceApiController extends Controller {
 		return $r;
 	}
 
+	/** the JSON body; at most 1 MB is read (500 fixes are about 100 KB) */
 	private function body(): array {
-		$raw = file_get_contents('php://input');
+		$raw = file_get_contents('php://input', false, null, 0, 1024 * 1024 + 1);
+		if ($raw !== false && strlen($raw) > 1024 * 1024) {
+			return [];
+		}
 		$data = $raw ? json_decode($raw, true) : null;
 		return is_array($data) ? $data : [];
 	}
@@ -54,7 +58,12 @@ class DeviceApiController extends Controller {
 	#[AnonRateLimit(limit: 60, period: 60)]
 	public function hello(): JSONResponse {
 		$d = $this->device();
-		return $d === null ? $this->denied() : new JSONResponse($this->service->hello($d, $this->body()));
+		if ($d === null) {
+			return $this->denied();
+		}
+		// app 1.3.0+ asks for a fresh token on every hello; older apps keep using their pairing token
+		$rotate = $this->request->getHeader('X-FindMyDroid-Rotate') === '1';
+		return new JSONResponse($this->service->hello($d, $this->body(), $rotate));
 	}
 
 	#[PublicPage]

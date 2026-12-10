@@ -16,19 +16,21 @@ VERSION=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' $SRC/appinfo/info.xml | 
 KEY=${NC_APP_KEY:-$HOME/.config/findmydroid/nextcloud/$APP.key}
 CERT=${NC_APP_CERT:-nextcloud-app/$APP.crt}
 CONTAINER=${CONTAINER:-podman}
-NC_IMAGE=${NC_IMAGE:-docker.io/library/nextcloud:35.0.3-apache}
+# pinned by digest: this container sees the app's private key, so it must be exactly the image we reviewed
+NC_IMAGE=${NC_IMAGE:-docker.io/library/nextcloud:35.0.3-apache@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f}
 mkdir -p dist
 STAGE=$(mktemp -d "$PWD/dist/.stage.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
 
 mkdir "$STAGE/$APP"
-tar -C $SRC --exclude=./apk --exclude=./tests --exclude=.git --exclude=.gitignore --exclude=.DS_Store -cf - . | tar -C "$STAGE/$APP" -xf -
+# development tools (Psalm, Composer) are never shipped
+tar -C $SRC --exclude=./apk --exclude=./tests --exclude=./vendor --exclude=./composer.json --exclude=./composer.lock --exclude=./psalm.xml --exclude=.git --exclude=.gitignore --exclude=.DS_Store -cf - . | tar -C "$STAGE/$APP" -xf -
 
 if [ -f "$KEY" ] && [ -f "$CERT" ]; then
   echo "signing app code with $CERT"
   cp "$CERT" "$STAGE/app.crt"
-  # the key is mounted read-only into the throwaway container only
-  $CONTAINER run --rm --security-opt label=disable -v "$STAGE:/stage" -v "$KEY:/stage-key/app.key:ro" "$NC_IMAGE" sh -ec '
+  # the key is mounted read-only into a throwaway container that has no network at all
+  $CONTAINER run --rm --network none --security-opt label=disable -v "$STAGE:/stage" -v "$KEY:/stage-key/app.key:ro" "$NC_IMAGE" sh -ec '
     cd /var/www/html && cp -a /usr/src/nextcloud/. . 2>/dev/null || true
     pw=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n")
     php occ maintenance:install --database sqlite --admin-user signer --admin-pass "$pw" >/dev/null

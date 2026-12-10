@@ -32,6 +32,17 @@ class LocationMapper extends QBMapper {
 		$qb->executeStatement();
 	}
 
+	public function countReceivedSince(int $deviceId, int $since): int {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select($qb->func()->count('*', 'n'))->from($this->getTableName())
+			->where($qb->expr()->eq('device_id', $qb->createNamedParameter($deviceId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->gte('received_at', $qb->createNamedParameter($since, IQueryBuilder::PARAM_INT)));
+		$res = $qb->executeQuery();
+		$n = (int)$res->fetchOne();
+		$res->closeCursor();
+		return $n;
+	}
+
 	public function deleteOlderThan(int $time): int {
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete($this->getTableName())

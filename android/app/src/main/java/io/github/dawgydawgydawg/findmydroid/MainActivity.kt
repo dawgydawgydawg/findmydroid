@@ -498,17 +498,19 @@ class MainActivity : Activity() {
         val api = uri.getQueryParameter("api") ?: ""
         val token = uri.getQueryParameter("token") ?: ""
         val host = runCatching { Uri.parse(api).host }.getOrNull()
-        if (!api.startsWith("https://") || host.isNullOrBlank() || !Regex("^\\d+\\.[A-Za-z0-9]{40}$").matches(token)) {
+        if (!api.startsWith("https://") || host.isNullOrBlank() || !Api.TOKEN.matches(token)) {
             toast("This pairing link is not valid")
             return
         }
         val replacing = if (prefs.paired) "\n\nThis replaces the current pairing with ${prefs.serverHost}." else ""
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Pair with $host?")
             .setMessage("$host will be able to see where this phone is and make it ring.$replacing\n\nOnly continue if this is your own Nextcloud.")
             .setPositiveButton("Pair") { _, _ -> pair(api, token) }
             .setNegativeButton("Cancel", null)
             .show()
+        // ignore taps that pass through another app's overlay (tapjacking)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.filterTouchesWhenObscured = true
     }
 
     private fun pair(api: String, token: String) {
@@ -528,7 +530,8 @@ class MainActivity : Activity() {
                     GuardService.instance?.stopSelf()
                     prefs.unpair()
                     prefs.api = api
-                    prefs.token = token
+                    // the pairing code is swapped for a fresh token at once, so a copy of the code is worthless
+                    prefs.token = Api.freshToken(state, token) ?: token
                     prefs.lastError = null
                     prefs.lastContact = System.currentTimeMillis()
                     prefs.lastLocationSent = 0 // send one right away
