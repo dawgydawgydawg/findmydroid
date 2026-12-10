@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2 – 2026-12-10
+
+### Added
+- Links to the Find My Droid page in the Nextcloud app store, in the Android app (About) and in the
+  Nextcloud sidebar.
+
 ## 1.2.1 – 2026-12-10
 
 ### Changed
