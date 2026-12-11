@@ -65,3 +65,15 @@ Today the unpaired screen offers only **Paste pairing link**. The phone should b
 - **CI: run the throwaway-Nextcloud security tests.** The checks for token rotation, pairing expiry,
   access control, helper rules, fix budget, tile guard, long-poll takeover and audit entries were run
   by hand for 1.3.0. Turn them into a PHPUnit or integration job.
+
+## Long term: full MDM and RMM, with Nextcloud as the back end
+
+The owner wants to grow this into a full device management (MDM) and remote monitoring and
+management (RMM) suite at some point, built on Nextcloud. No date and no design yet. Before any
+of it is built:
+- Read "Toward device management (MDM)" in docs/security.md first. Once the server can wipe or
+  reconfigure devices, a compromised server is far more dangerous, so commands must be signed
+  off the server and device keys must live in hardware.
+- Decide whether it extends Find My Droid or becomes a separate app that reuses its pairing and
+  transport.
+- Consent and written policy come first for employee and client devices.
