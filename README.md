@@ -158,8 +158,8 @@ in BACKLOG.md.
 
 1. Scan QR 1 → install (allow the browser to install apps).
 2. Scan QR 2 or tap the link on the phone → *Pair*. If the camera only copies the link: open the
-   app → *Paste pairing link*.
-3. Work through the checklist in the app: notifications, precise location, **Allow all the
+   app → *Paste a pairing link*.
+3. Allow what the app lists under "things to set up": notifications, precise location, **Allow all the
    time**, battery **Unrestricted**, full-screen alerts, optionally DND access.
 4. If your Nextcloud is only reachable at home, set your VPN (e.g. WireGuard) to **Always-on** so
    the phone can be found away from home.

@@ -11,28 +11,22 @@ $urlGenerator = \OCP\Server::get(\OCP\IURLGenerator::class);
 	data-attribution="<?php p($_['attribution']); ?>">
 
 	<aside id="fmp-sidebar">
-		<div class="fmp-sidebar-head">
-			<h2><?php p($l->t('Phones')); ?></h2>
-			<button id="fmp-add" class="fmp-btn fmp-btn-primary" type="button">+ <?php p($l->t('Add phone')); ?></button>
+		<div class="fmp-sidebar-top">
+			<button id="fmp-add" class="fmp-btn fmp-btn-primary fmp-btn-wide" type="button"><?php p($l->t('Add phone')); ?></button>
+			<ul id="fmp-list" aria-label="<?php p($l->t('Phones')); ?>"></ul>
 		</div>
-		<ul id="fmp-list" aria-label="<?php p($l->t('Phones')); ?>"></ul>
-		<p id="fmp-empty" class="fmp-muted" hidden><?php p($l->t('No phones yet. Add your phone, then install the companion app on it.')); ?></p>
 
 		<nav class="fmp-links" aria-label="<?php p($l->t('About Find My Droid')); ?>">
-			<h3><?php p($l->t('Android app')); ?></h3>
 			<ul>
-				<li><a href="<?php p($urlGenerator->linkToRouteAbsolute('findmydroid.page.apk')); ?>"><?php p($l->t('Download the APK')); ?></a></li>
+				<li><a data-icon="download" href="<?php p($urlGenerator->linkToRouteAbsolute('findmydroid.page.apk')); ?>"><?php p($l->t('Get the Android app')); ?></a></li>
 				<?php if (!empty($_['links']['fdroid'])): ?>
-				<li><a href="<?php p($_['links']['fdroid']); ?>" target="_blank" rel="noopener noreferrer"><?php p($l->t('Get it on F-Droid')); ?> ↗</a></li>
+				<li><a data-icon="download" data-external href="<?php p($_['links']['fdroid']); ?>" target="_blank" rel="noopener noreferrer"><?php p($l->t('Get it on F-Droid')); ?></a></li>
 				<?php endif; ?>
-			</ul>
-			<h3><?php p($l->t('About')); ?></h3>
-			<ul>
-				<li><a href="<?php p($_['links']['github']); ?>" target="_blank" rel="noopener noreferrer"><?php p($l->t('Project page and help (GitHub)')); ?> ↗</a></li>
+				<li><a data-icon="help" data-external href="<?php p($_['links']['github']); ?>" target="_blank" rel="noopener noreferrer"><?php p($l->t('Help and source code')); ?></a></li>
 				<?php if (!empty($_['links']['store'])): ?>
-				<li><a href="<?php p($_['links']['store']); ?>" target="_blank" rel="noopener noreferrer"><?php p($l->t('Nextcloud app store page')); ?> ↗</a></li>
+				<li><a data-icon="store" data-external href="<?php p($_['links']['store']); ?>" target="_blank" rel="noopener noreferrer"><?php p($l->t('App store page')); ?></a></li>
 				<?php endif; ?>
-				<li><a href="<?php p($_['links']['github']); ?>/issues" target="_blank" rel="noopener noreferrer"><?php p($l->t('Report a problem')); ?> ↗</a></li>
+				<li><a data-icon="flag" data-external href="<?php p($_['links']['github']); ?>/issues" target="_blank" rel="noopener noreferrer"><?php p($l->t('Report a problem')); ?></a></li>
 			</ul>
 		</nav>
 	</aside>
@@ -40,6 +34,7 @@ $urlGenerator = \OCP\Server::get(\OCP\IURLGenerator::class);
 	<section id="fmp-main">
 		<div id="fmp-map" aria-label="<?php p($l->t('Map')); ?>"></div>
 		<div id="fmp-panel" hidden></div>
+		<div id="fmp-welcome" hidden></div>
 	</section>
 
 	<dialog id="fmp-dialog"></dialog>

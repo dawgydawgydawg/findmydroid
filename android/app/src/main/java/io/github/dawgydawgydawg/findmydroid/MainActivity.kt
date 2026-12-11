@@ -6,103 +6,68 @@ import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.SpannableString
-import android.text.Spanned
 import android.text.format.DateUtils
-import android.text.style.ForegroundColorSpan
-import android.text.style.UnderlineSpan
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import org.json.JSONObject
 
-/** Setup screen: pairing, connection status and history, the permission checklist, and a test ring. */
+/** The app's one screen: is this phone findable, what happened lately, and what still needs setting up. */
 class MainActivity : Activity() {
-    /** Nextcloud's colours: its blue for the header, buttons and links; green / amber / red for status. */
-    private object Nc {
-        const val BLUE = 0xFF0082C9.toInt()
-        const val BLUE_DARK = 0xFF00679E.toInt()
-        const val GREEN = 0xFF46BA61.toInt()
-        const val AMBER = 0xFFECA700.toInt()
-        const val RED = 0xFFE9322D.toInt()
-        const val GREY = 0xFF8C8C8C.toInt()
-    }
-
     private lateinit var prefs: Prefs
+    private lateinit var ui: Ui
     private lateinit var content: LinearLayout
-    private lateinit var headerSub: TextView
+    private lateinit var beacon: BeaconView
     private var historyBox: ScrollView? = null
+    private var setupOpen = false
+    private var shown: Any? = null // what the screen currently shows; it is rebuilt only when this changes
     private val main = Handler(Looper.getMainLooper())
-    private val dp by lazy { resources.displayMetrics.density }
-    private val night by lazy {
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    }
-
-    // text colours that stay readable on the light and on the dark background
-    private val linkColor get() = if (night) 0xFF5CB4EA.toInt() else Nc.BLUE_DARK
-    private val mainText get() = if (night) 0xFFEBEBEB.toInt() else 0xFF222222.toInt() // Nextcloud's body text
-    private val okText get() = if (night) Nc.GREEN else 0xFF2D7B41.toInt()
-    private val badText get() = if (night) 0xFFFF7A75.toInt() else 0xFFC4231D.toInt()
-
-    private fun px(v: Int) = (v * dp).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestWindowFeature(Window.FEATURE_NO_TITLE) // our own Nextcloud-blue header instead of the action bar
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         prefs = Prefs(this)
+        ui = Ui(this)
+        beacon = BeaconView(this).apply { setIcon(R.drawable.ic_phone) }
 
-        // blue header that runs up behind the status bar, like the Nextcloud web header
-        headerSub = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE); alpha = 0.9f }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Nc.BLUE_DARK, Nc.BLUE))
-            addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.app_name)
-                textSize = 22f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-            })
-            addView(headerSub)
-        }
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(20), px(16), px(20), px(20))
-        }
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
             clipToPadding = false
+            isVerticalScrollBarEnabled = false
             addView(content, MATCH_PARENT, WRAP_CONTENT)
         }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(header, MATCH_PARENT, WRAP_CONTENT)
-            addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        // the page scrolls behind the status bar; this strip keeps the clock and icons readable over it
+        val statusStrip = View(this).apply { setBackgroundColor(ui.bg) }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(ui.bg)
+            addView(scroll, MATCH_PARENT, MATCH_PARENT)
+            addView(statusStrip, FrameLayout.LayoutParams(MATCH_PARENT, 0, Gravity.TOP))
         }
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            header.setPadding(px(20) + bars.left, bars.top + px(14), px(20) + bars.right, px(14))
-            scroll.setPadding(bars.left, 0, bars.right, bars.bottom)
+            scroll.setPadding(bars.left + ui.px(20), bars.top + ui.px(8), bars.right + ui.px(20), bars.bottom + ui.px(24))
+            statusStrip.layoutParams = statusStrip.layoutParams.apply { height = bars.top }
             WindowInsets.CONSUMED
         }
         setContentView(root)
@@ -111,10 +76,8 @@ class MainActivity : Activity() {
             window.statusBarColor = Color.TRANSPARENT
             window.navigationBarColor = Color.TRANSPARENT
         }
-        // white status bar icons on the blue header; dark navigation bar icons on the light background
-        window.insetsController?.setSystemBarsAppearance(
-            if (night) 0 else WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        val lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (ui.night) 0 else lightBars, lightBars)
         handlePairIntent(intent)
     }
 
@@ -140,50 +103,55 @@ class MainActivity : Activity() {
         override fun run() { render(); main.postDelayed(this, 5000) }
     }
 
-    // --------------------------------------------------------------- UI
+    // ------------------------------------------------------------ state
 
-    private fun text(s: CharSequence, size: Float = 16f, bold: Boolean = false, muted: Boolean = false) =
-        TextView(this).apply {
-            text = s
-            textSize = size
-            setTextColor(mainText)
-            if (bold) setTypeface(typeface, Typeface.BOLD)
-            if (muted) alpha = 0.7f
-            setPadding(0, px(4), 0, px(4))
-        }
+    private class Check(val icon: Int, val label: String, val ok: Boolean, val why: String, val enabled: Boolean = true, val fix: () -> Unit)
 
-    private fun heading(s: String) = text(s, 19f, bold = true)
-
-    private enum class Look { PRIMARY, DANGER, PLAIN }
-
-    /** Nextcloud-style button: blue for the main actions, red for stopping a ring, plain for the rest. */
-    private fun button(label: String, look: Look = Look.PRIMARY, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        when (look) {
-            Look.PRIMARY, Look.DANGER -> {
-                val fill = if (look == Look.PRIMARY) Nc.BLUE_DARK else 0xFFC4231D.toInt()
-                backgroundTintList = ColorStateList(
-                    arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-                    intArrayOf(withAlpha(Nc.GREY, 0x55), fill))
-                setTextColor(ColorStateList(
-                    arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-                    intArrayOf(withAlpha(Color.WHITE, 0xAA), Color.WHITE)))
+    /** Everything Android has to allow before the phone can be found and rung reliably. */
+    private fun checks(): List<Check> {
+        val pm = getSystemService(PowerManager::class.java)
+        val nm = getSystemService(NotificationManager::class.java)
+        val fine = Locator.hasFine(this)
+        val list = mutableListOf(
+            Check(R.drawable.ic_bell, "Notifications", nm.areNotificationsEnabled(), "For the stop button and the lost-mode screen.") {
+                if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            },
+            Check(R.drawable.ic_pin, "Location", fine, "Choose “Precise”.") {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 2)
+            },
+            Check(R.drawable.ic_locate, "Location: Allow all the time", Locator.hasBackground(this),
+                "So the phone can say where it is from a pocket or behind a sofa.", enabled = fine) {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 3)
+            },
+            Check(R.drawable.ic_battery, "Battery: Unrestricted", pm.isIgnoringBatteryOptimizations(packageName),
+                "Otherwise Android pauses the connection and the phone may not ring.") {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            },
+        )
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            list += Check(R.drawable.ic_fullscreen, "Full-screen alerts", nm.canUseFullScreenIntent(),
+                "Shows the stop button and your lost-mode message over the lock screen.") {
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
             }
-            Look.PLAIN -> Unit
         }
-        setOnClickListener { onClick() }
+        list += Check(R.drawable.ic_moon, "Ring through Do Not Disturb", nm.isNotificationPolicyAccessGranted,
+            "Optional. The siren already ignores silent mode; this gets it through Do Not Disturb too.") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        }
+        return list
     }
 
-    /** A web link: underlined, in Nextcloud blue, opens the browser. */
-    private fun link(label: String, url: String) = TextView(this).apply {
-        text = SpannableString(label).apply { setSpan(UnderlineSpan(), 0, label.length, 0) }
-        textSize = 16f
-        setTextColor(linkColor)
-        minHeight = px(48)
-        gravity = Gravity.CENTER_VERTICAL
-        contentDescription = "$label, opens in the browser"
-        setOnClickListener { openUrl(url) }
+    private fun contactText(): String = when {
+        prefs.lastContact <= 0 -> "No contact yet"
+        System.currentTimeMillis() - prefs.lastContact < 60_000 -> "Last contact just now"
+        else -> "Last contact " + DateUtils.getRelativeTimeSpanString(prefs.lastContact).toString().replaceFirstChar { it.lowercase() }
+    }
+
+    // --------------------------------------------------------------- UI
+
+    private fun add(v: View, top: Int = 0) {
+        content.addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ui.px(top) })
     }
 
     private fun openUrl(url: String) {
@@ -194,189 +162,195 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun withAlpha(color: Int, a: Int) = (color and 0x00FFFFFF) or (a shl 24)
-
-    private fun dot(color: Int, size: Int) = View(this).apply {
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
-        layoutParams = LinearLayout.LayoutParams(px(size), px(size))
+    /** the mark, a headline and one or two quiet lines under it */
+    private fun hero(color: Int, onColor: Int, rings: BeaconView.Rings, title: String, sub: String, meta: String? = null) {
+        beacon.color = color
+        beacon.onColor = onColor
+        beacon.rings = rings
+        (beacon.parent as? ViewGroup)?.removeView(beacon)
+        content.addView(beacon, LinearLayout.LayoutParams(MATCH_PARENT, ui.px(196)))
+        add(ui.label(title, 28f, ui.text, bold = true).apply { gravity = Gravity.CENTER; isAccessibilityHeading = true; setLineSpacing(0f, 1.02f) })
+        add(ui.label(sub, 16f, ui.muted).apply { gravity = Gravity.CENTER; setPadding(ui.px(12), 0, ui.px(12), 0) }, 6)
+        if (meta != null) add(ui.label(meta, 14f, ui.muted).apply { gravity = Gravity.CENTER; alpha = 0.85f }, 4)
     }
 
-    /** a rounded box tinted with [color], like Nextcloud's notice cards */
-    private fun card(color: Int, fill: (LinearLayout) -> Unit): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply {
-            cornerRadius = px(12).toFloat()
-            setColor(withAlpha(color, if (night) 0x33 else 0x1F))
-            setStroke(px(1), withAlpha(color, 0xAA))
-        }
-        setPadding(px(16), px(12), px(16), px(12))
-        fill(this)
-        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(0, px(4), 0, px(8)) }
-    }
+    private fun linkRow(icon: Int, title: String, sub: String?, url: String) = ui.row(icon, title, sub,
+        trailing = ui.icon(R.drawable.ic_external, ui.muted, 18)) { openUrl(url) }.apply { contentDescription = "$title, opens in the browser" }
 
-    /** coloured dot + bold title: the first line of a status card */
-    private fun cardTitle(color: Int, title: String) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        addView(dot(color, 14))
-        addView(text(title, 18f, bold = true).apply { setPadding(px(10), px(2), 0, px(2)) })
-    }
+    private fun aboutGroup(): View = ui.group(
+        linkRow(R.drawable.ic_help, "Help and source code", null, Links.GITHUB),
+        Links.NEXTCLOUD_STORE?.let { linkRow(R.drawable.ic_store, "Nextcloud app store", null, it) },
+        Links.FDROID?.let { linkRow(R.drawable.ic_download, "F-Droid", null, it) },
+    )
 
-    /** Project and store pages, at the bottom of both screens. */
-    private fun aboutSection() {
-        content.addView(space())
-        content.addView(heading("About"))
-        content.addView(text("Find My Droid ${BuildConfig.VERSION_NAME}. Free software (AGPL-3.0).", 14f, muted = true))
-        content.addView(link("Project page and help (GitHub)", Links.GITHUB))
-        Links.NEXTCLOUD_STORE?.let { content.addView(link("Find My Droid in the Nextcloud app store", it)) }
-        Links.FDROID?.let { content.addView(link("Find My Droid on F-Droid", it)) }
+    private fun footer() {
+        add(ui.label("Find My Droid ${BuildConfig.VERSION_NAME} · free software, AGPL-3.0", 13f, ui.muted).apply { gravity = Gravity.CENTER; alpha = 0.85f }, 24)
     }
-
-    private fun space(h: Int = 16) = View(this).apply { minimumHeight = px(h) }
 
     private fun render() {
+        val svc = GuardService.instance
+        val checks = if (prefs.paired) checks() else emptyList()
+        val history = if (prefs.paired) History.read(this).asReversed() else emptyList()
+        val state = listOf(
+            prefs.paired, prefs.serverName, prefs.deviceName, prefs.ownerName, prefs.lastError, prefs.instant, prefs.lostMode,
+            svc?.online, svc?.ringing, svc?.tracking, contactText(), checks.map { it.ok to it.enabled }, Locator.locationEnabled(this),
+            history, setupOpen,
+        )
+        if (state == shown) return
+        shown = state
+
         val historyY = historyBox?.scrollY ?: 0
         historyBox = null
         content.removeAllViews()
+        if (prefs.paired) renderPaired(svc, checks, history, historyY) else renderUnpaired()
+    }
 
-        if (!prefs.paired) {
-            headerSub.text = "Find and ring this phone from your Nextcloud"
-            content.addView(card(Nc.AMBER) { c ->
-                c.addView(cardTitle(Nc.AMBER, "Not paired yet"))
-                c.addView(text("This app works together with your own Nextcloud server, which needs the Find My Droid app " +
-                    "(Nextcloud admin: Apps → search “Find My Droid”). You then find and ring this phone from Nextcloud in a browser.", 15f))
-            })
-            content.addView(text("To pair: in Nextcloud open Find My Droid → Add phone, then scan the pairing code with the camera (or tap the pairing link on this phone)."))
-            content.addView(button("Paste pairing link") { pasteLink() })
-            prefs.lastError?.let { content.addView(text(it, muted = true)) }
-            aboutSection()
-            return
+    private fun renderUnpaired() {
+        hero(ui.accent, ui.onAccent, BeaconView.Rings.STILL, "Find this phone\nfrom your Nextcloud",
+            "Ring it, see it on a map or lock it with a message. It talks only to your own server.")
+
+        prefs.lastError?.let { add(ui.banner(R.drawable.ic_alert, ui.badSoft, ui.bad, "Pairing stopped working", it), 12) }
+
+        add(ui.section("Pair this phone"))
+        fun step(n: Int, title: String, sub: String? = null) = ui.row(0, title, sub).apply {
+            addView(ui.label(n.toString(), 14f, ui.onAccentSoft, bold = true).apply {
+                gravity = Gravity.CENTER
+                background = ui.rounded(ui.accentSoft, 100)
+            }, 0, LinearLayout.LayoutParams(ui.px(28), ui.px(28)).apply { marginEnd = ui.px(14) })
         }
+        add(ui.group(
+            step(1, "Open Find My Droid in your Nextcloud", "Not there yet? An admin installs it from Apps."),
+            step(2, "Choose Add phone"),
+            step(3, "Scan the pairing code with this phone’s camera", "Or tap the pairing link, if you are reading it on this phone."),
+        ))
+        add(ui.button("Paste a pairing link", Ui.Look.TONAL, R.drawable.ic_paste) { pasteLink() }, 16)
 
+        add(ui.section("About"))
+        add(aboutGroup())
+        footer()
+    }
+
+    private fun renderPaired(svc: GuardService?, checks: List<Check>, history: List<History.Entry>, historyY: Int) {
         val server = prefs.serverName
-        headerSub.text = if (prefs.deviceName.isNotBlank()) "“${prefs.deviceName}” on $server" else server
-
-        // connection status
-        val svc = GuardService.instance
-        val contact = when {
-            prefs.lastContact <= 0 -> "not yet"
-            System.currentTimeMillis() - prefs.lastContact < 60_000 -> "just now"
-            else -> DateUtils.getRelativeTimeSpanString(prefs.lastContact).toString()
-        }
         val problem = prefs.lastError
-        val (color, title, detail) = when {
-            problem != null && problem.startsWith("Location") -> Triple(Nc.AMBER, "Connected to $server", "⚠ $problem")
-            problem != null -> Triple(Nc.RED, "Not connected", problem)
-            prefs.instant && svc?.online == true -> Triple(Nc.GREEN, "Connected to $server", "Nextcloud can ring this phone instantly.")
-            prefs.instant -> Triple(Nc.AMBER, "Connecting to $server…", "Opening the always-on connection.")
-            else -> Triple(Nc.BLUE, "Battery saver", "Checks in with $server every 15 minutes.")
-        }
-        content.addView(card(color) { c ->
-            c.addView(cardTitle(color, title))
-            c.addView(text(detail, 15f))
-            if (prefs.ownerName.isNotBlank()) c.addView(text("Owner: ${prefs.ownerName}", 14f, muted = true))
-            c.addView(text("Last contact with Nextcloud: $contact", 14f, muted = true))
-            Links.nextcloudPage(prefs.api, prefs.token)?.let { url -> c.addView(link("Open this phone in Nextcloud", url)) }
-        })
-        svc?.let { s ->
-            if (s.ringing) content.addView(card(Nc.RED) { c ->
-                c.addView(cardTitle(Nc.RED, "Ringing now"))
-                c.addView(button("■ Stop ringing", Look.DANGER) {
-                    startService(Intent(this, GuardService::class.java).setAction(GuardService.ACTION_STOP_RING))
-                })
-            })
-            if (s.tracking) content.addView(card(Nc.BLUE) { c -> c.addView(cardTitle(Nc.BLUE, "Sharing live location now")) })
-        }
-        if (prefs.lostMode) content.addView(card(Nc.AMBER) { c ->
-            c.addView(cardTitle(Nc.AMBER, "Lost mode is on"))
-            c.addView(text("Turn it off from Nextcloud.", 15f))
-        })
+        val locationProblem = problem?.takeIf { it.startsWith("Location") }
 
-        // connection and usage history, in its own scrolling box
-        content.addView(space(8))
-        content.addView(heading("Connection history"))
-        content.addView(historyView(historyY))
+        // --- how things are
+        when {
+            problem != null && locationProblem == null ->
+                hero(ui.bad, if (ui.night) 0xFF3B0A08.toInt() else Color.WHITE, BeaconView.Rings.NONE, "Not connected", problem, contactText())
+            prefs.instant && svc?.online == true ->
+                hero(ui.accent, ui.onAccent, BeaconView.Rings.PULSE, "Connected", "$server can ring this phone instantly.", contactText())
+            prefs.instant ->
+                hero(ui.warn, if (ui.night) 0xFF2B1D00.toInt() else Color.WHITE, BeaconView.Rings.STILL, "Connecting…", "Opening the connection to $server.", contactText())
+            else ->
+                hero(ui.muted, ui.bg, BeaconView.Rings.STILL, "Battery saver", "Checks in with $server every 15 minutes.", contactText())
+        }
 
-        // checklist
-        content.addView(space())
-        content.addView(heading("Setup checklist"))
-        val pm = getSystemService(PowerManager::class.java)
-        val nm = getSystemService(NotificationManager::class.java)
-        check("Notifications", nm.areNotificationsEnabled(),
-            "Needed for the stop button and the lost-mode screen.") {
-            if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-            else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        // --- what is going on right now
+        if (svc?.ringing == true) add(ui.banner(R.drawable.ic_sound, ui.badFill, Color.WHITE, "Ringing now", null,
+            ui.button("Stop", Ui.Look.ON_DANGER, R.drawable.ic_stop, small = true) {
+                startService(Intent(this, GuardService::class.java).setAction(GuardService.ACTION_STOP_RING))
+            }.apply { contentDescription = "Stop ringing" }), 12)
+        if (svc?.tracking == true) add(ui.banner(R.drawable.ic_locate, ui.accentSoft, ui.onAccentSoft, "Sharing live location", "Nextcloud asked for it. It stops by itself."), 12)
+        if (prefs.lostMode) add(ui.banner(R.drawable.ic_lock, ui.warnSoft, ui.warn, "Lost mode is on", "Turn it off from Nextcloud."), 12)
+        if (locationProblem != null) add(ui.banner(R.drawable.ic_alert, ui.warnSoft, ui.warn, "Location is not working", locationProblem), 12)
+        if (!Locator.locationEnabled(this)) add(ui.banner(R.drawable.ic_alert, ui.warnSoft, ui.warn, "Location is switched off", "Turn it on in quick settings, or this phone can't say where it is."), 12)
+
+        // --- anything Android still has to allow comes first
+        val missing = checks.count { !it.ok }
+        if (missing > 0) {
+            add(ui.section(if (missing == 1) "1 thing to set up" else "$missing things to set up"))
+            add(setupGroup(checks, all = true))
         }
-        check("Location", Locator.hasFine(this), "Choose “Precise”.") {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 2)
+
+        // --- try it out
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buttons.addView(ui.button("Test ring", Ui.Look.TONAL, R.drawable.ic_sound) { GuardService.start(this, GuardService.ACTION_TEST_RING) }
+            .apply { contentDescription = "Test ring, 5 seconds" }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = ui.px(6) })
+        buttons.addView(ui.button("Send location", Ui.Look.TONAL, R.drawable.ic_pin) {
+            GuardService.start(this, GuardService.ACTION_LOCATE_NOW)
+            toast("Sending location…")
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = ui.px(6) })
+        add(buttons, 24)
+
+        val who = listOf(prefs.deviceName.takeIf { it.isNotBlank() }?.let { "“$it”" }, prefs.ownerName.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" · ")
+        Links.nextcloudPage(prefs.api, prefs.token)?.let { url ->
+            add(ui.group(linkRow(R.drawable.ic_cloud, "Open this phone in Nextcloud", who.ifBlank { null }, url)), 12)
         }
-        check("Location: Allow all the time", Locator.hasBackground(this),
-            "So the phone can say where it is while it's in a pocket or behind a sofa.", enabled = Locator.hasFine(this)) {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 3)
+
+        // --- connection and usage history, in its own scrolling frame
+        val clear = if (history.isEmpty()) null else ui.label("Clear", 14f, ui.accent, bold = true).apply {
+            setPadding(ui.px(12), ui.px(8), ui.px(4), ui.px(8))
+            contentDescription = "Clear activity"
+            setOnClickListener { History.clear(this@MainActivity); render() }
         }
-        check("Battery: Unrestricted", pm.isIgnoringBatteryOptimizations(packageName),
-            "Otherwise Android pauses the connection and the phone may not ring.") {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 34) {
-            check("Full-screen alerts", nm.canUseFullScreenIntent(),
-                "Shows the STOP button and your lost-mode message over the lock screen.") {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
-            }
-        }
-        check("Ring through Do Not Disturb (optional)", nm.isNotificationPolicyAccessGranted,
-            "The siren already ignores silent mode. This also gets it through Do Not Disturb.") {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-        }
-        if (!Locator.locationEnabled(this)) content.addView(text("⚠ Location is switched off in quick settings.", bold = true).apply {
-            setTextColor(badText)
+        add(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            addView(ui.section("Activity"), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            if (clear != null) addView(clear)
         })
+        add(historyView(history, historyY))
 
-        // options
-        content.addView(space())
-        content.addView(heading("Response"))
-        content.addView(Switch(this).apply {
-            text = "Instant: always connected to Nextcloud"
-            textSize = 16f
-            setTextColor(mainText)
+        // --- how fast it answers
+        add(ui.section("Response"))
+        val toggle = Switch(this).apply {
             isChecked = prefs.instant
             val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-            thumbTintList = ColorStateList(states, intArrayOf(Nc.BLUE, if (night) 0xFFBDBDBD.toInt() else 0xFFFAFAFA.toInt()))
-            trackTintList = ColorStateList(states, intArrayOf(withAlpha(Nc.BLUE, 0x80), withAlpha(Nc.GREY, 0x80)))
-            setOnCheckedChangeListener { _, on ->
-                prefs.instant = on
-                History.add(this@MainActivity, History.Kind.INFO,
-                    if (on) "Instant mode on: always connected" else "Battery saver on: checking in every 15 min")
-                if (on) GuardService.start(this@MainActivity) // when off, the service stops itself after its current wait
-                main.postDelayed({ render() }, 500)
-            }
-        })
-        content.addView(text(
-            if (prefs.instant) "Rings within a few seconds. Uses a little more battery."
-            else "Battery saver: a ring can take up to 15 minutes to arrive.", 14f, muted = true))
+            thumbTintList = ColorStateList(states, intArrayOf(ui.accent, if (ui.night) 0xFFBDBDBD.toInt() else 0xFFFFFFFF.toInt()))
+            trackTintList = ColorStateList(states, intArrayOf(ui.alpha(ui.accent, 0x80), ui.alpha(ui.muted, 0x66)))
+            isClickable = false // the whole row is the control
+            contentDescription = null
+        }
+        add(ui.group(ui.row(R.drawable.ic_bolt, "Instant",
+            if (prefs.instant) "Always connected: rings within seconds. Uses a little more battery."
+            else "Off: a ring can take up to 15 minutes to arrive.", toggle) {
+            val on = !prefs.instant
+            prefs.instant = on
+            History.add(this, History.Kind.INFO, if (on) "Instant mode on: always connected" else "Battery saver on: checking in every 15 min")
+            if (on) GuardService.start(this) // when off, the service stops itself after its current wait
+            main.postDelayed({ render() }, 500)
+        }.apply { contentDescription = "Instant response, " + if (prefs.instant) "on" else "off" }))
 
-        content.addView(space())
-        content.addView(button("Test ring (5 seconds)") { GuardService.start(this, GuardService.ACTION_TEST_RING) })
-        content.addView(button("Send my location now") {
-            GuardService.start(this, GuardService.ACTION_LOCATE_NOW)
-            android.widget.Toast.makeText(this, "Sending location…", android.widget.Toast.LENGTH_SHORT).show()
-        })
+        if (missing == 0) {
+            add(ui.section("Setup"))
+            add(setupGroup(checks, all = setupOpen))
+        }
 
-        content.addView(space())
-        content.addView(text(
-            "If your Nextcloud is only reachable at home, this phone can be found away from home only " +
-                "through your VPN (for example WireGuard). In Settings → Network → VPN, set it to “Always-on”.", 14f, muted = true))
-        content.addView(space(8))
-        content.addView(button("Unpair this phone", Look.PLAIN) { confirmUnpair() }.apply { setTextColor(badText) })
-        aboutSection()
+        add(ui.section("Good to know"))
+        add(ui.group(
+            ui.row(R.drawable.ic_shield, "Away from home",
+                "If your Nextcloud is only reachable at home, this phone can be found elsewhere only through your VPN, " +
+                    "for example WireGuard. Set it to “Always-on” in Settings → Network → VPN."),
+            linkRow(R.drawable.ic_help, "Help and source code", null, Links.GITHUB),
+            Links.NEXTCLOUD_STORE?.let { linkRow(R.drawable.ic_store, "Nextcloud app store", null, it) },
+            Links.FDROID?.let { linkRow(R.drawable.ic_download, "F-Droid", null, it) },
+        ))
+        add(ui.group(ui.row(R.drawable.ic_leave, "Unpair this phone", null, iconColor = ui.bad, titleColor = ui.bad) { confirmUnpair() }), 12)
+        footer()
+    }
+
+    /** the permission checklist; when everything is set it folds into one line */
+    private fun setupGroup(checks: List<Check>, all: Boolean): View {
+        if (!all) return ui.group(ui.row(R.drawable.ic_check, "Everything is set", "${checks.size} of ${checks.size} permissions",
+            ui.icon(R.drawable.ic_chevron_down, ui.muted, 20), iconColor = ui.ok) { setupOpen = true; render() })
+        return ui.group(*checks.sortedBy { it.ok }.map { c ->
+            if (c.ok) ui.row(c.icon, c.label, null, ui.icon(R.drawable.ic_check, ui.ok, 20)).apply { contentDescription = "${c.label}: done" }
+            else ui.row(c.icon, c.label, c.why, ui.button("Allow", Ui.Look.TONAL, small = true) { c.fix() }.apply {
+                isEnabled = c.enabled
+                isClickable = c.enabled
+                contentDescription = "Allow: ${c.label}"
+            }, iconColor = ui.text)
+        }.toTypedArray())
     }
 
     private fun kindColor(k: History.Kind) = when (k) {
-        History.Kind.OK -> Nc.GREEN
-        History.Kind.INFO -> Nc.GREY
-        History.Kind.ACTION -> Nc.BLUE
-        History.Kind.WARN -> Nc.AMBER
-        History.Kind.ERROR -> Nc.RED
+        History.Kind.OK -> ui.ok
+        History.Kind.INFO -> ui.muted
+        History.Kind.ACTION -> ui.accent
+        History.Kind.WARN -> ui.warn
+        History.Kind.ERROR -> ui.bad
     }
 
     private fun kindName(k: History.Kind) = when (k) {
@@ -391,39 +365,51 @@ class MainActivity : Activity() {
         if (DateUtils.isToday(t)) DateUtils.FORMAT_SHOW_TIME
         else DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
 
-    /** newest first, in a fixed-height box that scrolls on its own inside the page */
-    private fun historyView(keepY: Int): View {
+    /** the coloured dot of a timeline entry, on a thin rail that joins it to its neighbours */
+    private inner class Rail(val color: Int, val first: Boolean, val last: Boolean) : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            val x = width / 2f
+            val y = ui.px(19f)
+            paint.color = ui.line
+            paint.strokeWidth = ui.px(1.5f)
+            if (!first) canvas.drawLine(x, 0f, x, y, paint)
+            if (!last) canvas.drawLine(x, y, x, height.toFloat(), paint)
+            paint.color = ui.surface
+            canvas.drawCircle(x, y, ui.px(7f), paint)
+            paint.color = color
+            canvas.drawCircle(x, y, ui.px(4.5f), paint)
+        }
+    }
+
+    /** newest first, in a frame of fixed height that scrolls on its own inside the page */
+    private fun historyView(entries: List<History.Entry>, keepY: Int): View {
+        if (entries.isEmpty()) return ui.group(ui.row(R.drawable.ic_clock, "Nothing yet", "Connections, rings and locations sent will show up here."))
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(12), px(8), px(12), px(8))
+            setPadding(ui.px(8), ui.px(6), ui.px(16), ui.px(6))
         }
-        val entries = History.read(this).asReversed()
-        if (entries.isEmpty()) list.addView(text("Nothing yet. Connections, rings and locations sent will show up here.", 14f, muted = true))
-        for (e in entries) {
-            val when_ = clock(e.last) + if (e.count > 1) " · ${e.count}× since ${clock(e.first)}" else ""
+        entries.forEachIndexed { i, e ->
+            val time = clock(e.last)
+            val repeats = if (e.count > 1) "${e.count} times since ${clock(e.first)}" else null
             list.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, px(5), 0, px(5))
-                contentDescription = "${kindName(e.kind)}: ${e.text}, $when_"
-                addView(dot(kindColor(e.kind), 10).apply {
-                    (layoutParams as LinearLayout.LayoutParams).setMargins(0, px(6), px(10), 0)
-                })
+                contentDescription = "${kindName(e.kind)}: ${e.text}, $time" + (repeats?.let { ", $it" } ?: "")
+                addView(Rail(kindColor(e.kind), i == 0, i == entries.lastIndex), LinearLayout.LayoutParams(ui.px(32), MATCH_PARENT))
                 addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(TextView(this@MainActivity).apply { text = e.text; textSize = 14f; setTextColor(mainText) })
-                    addView(TextView(this@MainActivity).apply { text = when_; textSize = 12f; setTextColor(mainText); alpha = 0.65f })
+                    setPadding(0, ui.px(9), 0, ui.px(9))
+                    addView(ui.label(e.text, 15f))
+                    if (repeats != null) addView(ui.label(repeats, 13f, ui.muted).apply { setPadding(0, ui.px(1), 0, 0) })
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(ui.label(time, 13f, ui.muted).apply { setPadding(ui.px(10), ui.px(11), 0, 0) })
             })
         }
         val box = ScrollView(this).apply {
             isNestedScrollingEnabled = true // scrolls by itself; the page scrolls once it hits an end
-            isScrollbarFadingEnabled = false
-            isVerticalScrollBarEnabled = true
-            background = GradientDrawable().apply {
-                cornerRadius = px(12).toFloat()
-                setColor(withAlpha(Nc.GREY, if (night) 0x26 else 0x12))
-                setStroke(px(1), withAlpha(Nc.GREY, 0x66))
-            }
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(ui.px(28))
+            background = ui.rounded(ui.surface, 20)
             clipToOutline = true
             addView(list, MATCH_PARENT, WRAP_CONTENT)
         }
@@ -431,35 +417,8 @@ class MainActivity : Activity() {
         if (keepY > 0) box.post { box.scrollTo(0, keepY) }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(box, LinearLayout.LayoutParams(MATCH_PARENT, if (entries.size > 3) px(240) else WRAP_CONTENT))
-            if (entries.isNotEmpty()) addView(TextView(this@MainActivity).apply {
-                text = SpannableString("Clear history").apply { setSpan(UnderlineSpan(), 0, length, 0) }
-                textSize = 14f
-                setTextColor(linkColor)
-                gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                minHeight = px(48)
-                setOnClickListener { History.clear(this@MainActivity); render() }
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(box, LinearLayout.LayoutParams(MATCH_PARENT, if (entries.size > 4) ui.px(236) else WRAP_CONTENT))
         }
-    }
-
-    private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
-
-    private fun check(label: String, ok: Boolean, why: String, enabled: Boolean = true, fix: () -> Unit) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, px(6), 0, px(6))
-        }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val line = SpannableString((if (ok) "✓ " else "✗ ") + label).apply {
-            setSpan(ForegroundColorSpan(if (ok) okText else badText), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        col.addView(text(line, 16f, bold = !ok))
-        if (!ok) col.addView(text(why, 13f, muted = true))
-        row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        if (!ok) row.addView(button("Fix") { fix() }.apply { isEnabled = enabled })
-        content.addView(row)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -483,9 +442,13 @@ class MainActivity : Activity() {
             hint = "findmydroid://pair?…"
             if (fromClip?.startsWith("findmydroid://") == true) setText(fromClip)
         }
+        val frame = LinearLayout(this).apply {
+            setPadding(ui.px(20), ui.px(8), ui.px(20), 0)
+            addView(input, MATCH_PARENT, WRAP_CONTENT)
+        }
         AlertDialog.Builder(this)
             .setTitle("Pairing link")
-            .setView(input)
+            .setView(frame)
             .setPositiveButton("Pair") { _, _ ->
                 val uri = Uri.parse(input.text.toString().trim())
                 if (uri.scheme == "findmydroid" && uri.host == "pair") confirmPair(uri) else toast("That is not a Find My Droid pairing link")
@@ -542,7 +505,7 @@ class MainActivity : Activity() {
                     History.add(this, History.Kind.OK, "Paired with ${prefs.serverName} as “${prefs.deviceName}”")
                     App.scheduleHeartbeat(this)
                     GuardService.start(this, GuardService.ACTION_APPLY_STATE, state.toString())
-                    toast("Paired as “${prefs.deviceName}”. Now work through the checklist.")
+                    toast("Paired as “${prefs.deviceName}”. Now allow what Android asks for.")
                     render()
                 }.onFailure { e ->
                     History.add(this, History.Kind.ERROR, "Pairing failed: ${e.message ?: e.javaClass.simpleName}")

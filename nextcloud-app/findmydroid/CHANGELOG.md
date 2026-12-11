@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.4.0 – 2026-12-10
+
+A new look for both parts. Nothing changes in how phones pair or talk to the server.
+
+### Changed
+- Nextcloud page:
+  - the phone's panel leads with its status, battery and last location, then two large actions:
+    Ring (with the duration next to it) and Locate live;
+  - lost mode, the trail range and "People who can help" are plain rows, with no fold-out triangles;
+  - Rename, Pair again and Remove phone moved to a "More actions" menu;
+  - one set of line icons replaces the emoji; map pins show a phone and pulse while it rings or is
+    followed live; the map keeps the phone clear of the panel;
+  - the panel no longer redraws every few seconds, so open sections and menus stay open;
+  - a welcome card when there are no phones yet; the links at the bottom of the sidebar are now a
+    quiet list.
+- Android app:
+  - one status mark at the top says how things are: connected, connecting, battery saver or not
+    connected;
+  - "Activity" (the connection history) is a timeline in its own scrolling frame;
+  - permissions that are still missing come first, each with an Allow button; once all are set
+    they fold into one line;
+  - grouped rows with icons replace the stacked buttons, tick marks and underlined links;
+  - the full-screen ringing and lost-mode screens are redrawn, with one large "Stop ringing" button.
+
 ## 1.3.0 – 2026-12-10
 
 Security hardening. The design is written up in docs/security.md. Every server works with older phone

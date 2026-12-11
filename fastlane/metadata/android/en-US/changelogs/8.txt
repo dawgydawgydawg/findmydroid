@@ -1,0 +1,5 @@
+A new look:
+• One status mark at the top says how things are: connected, connecting, battery saver or not connected.
+• "Activity" is a timeline in its own scrolling frame.
+• Missing permissions come first, each with an Allow button; once set they fold into one line.
+• Redrawn full-screen ringing and lost-mode screens with one large "Stop ringing" button.
