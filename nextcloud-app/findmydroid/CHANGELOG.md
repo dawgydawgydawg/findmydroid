@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.5.0 – 2026-12-11
+
+A sharper look for both parts, picked over several rounds of previews. Nothing changes in how phones
+pair or talk to the server.
+
+### Changed
+- Type: titles and figures in wide Archivo capitals, small labels in a typewriter face, hard edges.
+  Both fonts are bundled (SIL Open Font License, see LICENSES/), so nothing is fetched from outside.
+- Status has its own picture: the device, the link and the cloud in an outlined box. Green while the
+  link works, red with a broken line and a cross when it does not, grey while connecting. Green and
+  red are used for status only; blue is for actions.
+- Nextcloud page: that box sits on each phone's panel; figures in a grid; Ring is one blue bar with
+  the duration beside it; square markers and map pin with a label; "Stop ringing" is clearly
+  different from "Ring".
+- Android app:
+  - the ringing screen is drawn like an incoming call: the owner's initials with rings going out,
+    their name, the time it has been ringing and a round stop button;
+  - Pair, Unpair and "Paste a pairing link" are sheets in the app's own style instead of stock
+    system pop-ups;
+  - the screens a finder sees say "device", not "phone" ("This device is lost").
+
+### Fixed
+- Android: unpairing no longer leaves a false "Can't reach Nextcloud" entry in the activity list.
+
 ## 1.4.0 – 2026-12-10
 
 A new look for both parts. Nothing changes in how phones pair or talk to the server.

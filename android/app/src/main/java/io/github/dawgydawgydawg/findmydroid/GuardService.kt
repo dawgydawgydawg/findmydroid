@@ -79,6 +79,12 @@ class GuardService : Service() {
 
     // state
     @Volatile var ringingUntil = 0L; private set
+    /** when the siren started, 0 while it is silent (for the "Ringing for" counter) */
+    @Volatile var ringingSince = 0L; private set
+    /** since when the connection to Nextcloud has held, 0 while there is none */
+    @Volatile var upSince = 0L; private set
+    /** when the next attempt to reach Nextcloud is due after a failed one, 0 otherwise */
+    @Volatile var nextTryAt = 0L; private set
     @Volatile var trackingUntil = 0L; private set
     private var ringStopTask: ScheduledFuture<*>? = null
     private var stopUpdates: (() -> Unit)? = null
@@ -194,9 +200,11 @@ class GuardService : Service() {
             } catch (e: InterruptedException) {
                 return
             } catch (e: Exception) {
+                if (!running) return // the service is stopping (unpaired, or instant mode off): the cut-off call is not a failed connection
                 connectionFailed(e)
+                nextTryAt = System.currentTimeMillis() + backoff
                 onChange?.invoke()
-                try { Thread.sleep(backoff) } catch (ie: InterruptedException) { return }
+                try { Thread.sleep(backoff) } catch (ie: InterruptedException) { return } finally { nextTryAt = 0 }
                 backoff = (backoff * 2).coerceAtMost(60_000L)
             }
         }
@@ -205,6 +213,7 @@ class GuardService : Service() {
     private fun connectionWorked() {
         if (online == true) return
         online = true
+        upSince = System.currentTimeMillis()
         History.add(this, History.Kind.OK, "Connected to ${prefs.serverName}")
         refreshNotification()
     }
@@ -214,6 +223,7 @@ class GuardService : Service() {
         prefs.lastError = "Can't reach Nextcloud: $why"
         val was = online
         online = false
+        upSince = 0
         History.add(this, History.Kind.ERROR, "Can't reach ${prefs.serverName}: $why")
         if (was != false) refreshNotification()
     }
@@ -286,6 +296,7 @@ class GuardService : Service() {
         History.add(this, History.Kind.ACTION,
             if (id == null) "Test ring ($secs s)" else "Ringing, requested from Nextcloud (${duration(secs)})")
         ringingUntil = System.currentTimeMillis() + secs * 1000L
+        if (!siren.playing) ringingSince = System.currentTimeMillis()
         siren.start()
         ringStopTask?.cancel(false)
         ringStopTask = worker.schedule({ stopRing("rang for ${duration(secs)}, nobody stopped it") }, secs.toLong(), TimeUnit.SECONDS)
@@ -301,6 +312,7 @@ class GuardService : Service() {
         val was = siren.playing
         siren.stop()
         ringingUntil = 0
+        ringingSince = 0
         if (!prefs.lostMode) NotificationManagerCompat.from(this).cancel(ALERT_NOTIF_ID) else showAlert(null)
         goForeground()
         if (was) {
@@ -506,11 +518,11 @@ class GuardService : Service() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
         if (message != null) full.putExtra(AlertActivity.EXTRA_MESSAGE, message)
         val pi = PendingIntent.getActivity(this, 2, full, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val title = if (ringing) "Find My Droid is ringing" else "This phone is lost"
+        val title = if (ringing) "Find My Droid is ringing" else "This device is lost"
         val body = when {
             ringing && message != null -> message
-            ringing -> "${prefs.ownerName.ifBlank { "The owner" }} is looking for this phone."
-            else -> prefs.lostMessage.ifBlank { "If you found this phone, please return it." }
+            ringing -> "${prefs.ownerName.ifBlank { "The owner" }} is looking for this device."
+            else -> prefs.lostMessage.ifBlank { "If you found this device, please return it." }
         }
         val b = NotificationCompat.Builder(this, App.CH_ALERT)
             .setSmallIcon(R.drawable.ic_notif)

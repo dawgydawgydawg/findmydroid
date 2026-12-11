@@ -58,6 +58,30 @@
 	}
 	const icon = (name, cls) => svg(ICONS[name], cls)
 
+	/**
+	 * The picture of the link: this device, the line, and the cloud it reports to.
+	 * Its colour is the only colour in the panel header, and it says the same thing as the status line under it.
+	 */
+	function linkArt(state) {
+		const part = (box, inner, cls) => {
+			const s = document.createElementNS(SVG, 'svg')
+			s.setAttribute('viewBox', box)
+			s.setAttribute('class', 'fmp-link-' + cls)
+			s.innerHTML = inner // constants only
+			return s
+		}
+		const mid = state === 'on' ? '<rect class="f" x="1" y="1" width="42" height="42"/><path class="t" d="M12 23l7 7 14-15"/>'
+			: state === 'off' ? '<rect x="2.5" y="2.5" width="39" height="39"/><path class="x" d="M14 14l16 16M30 14l-16 16"/>'
+				: state === 'saver' ? '<rect x="2.5" y="2.5" width="39" height="39"/><path class="x" d="M12 23l7 7 14-15"/>'
+					: '<rect x="2.5" y="2.5" width="39" height="39"/>'
+		return el('div', { class: 'fmp-link fmp-link-' + state, 'aria-hidden': 'true' },
+			part('0 0 32 56', '<rect x="2" y="3" width="28" height="50" rx="3"/><path d="M12 45h8"/>', 'device'),
+			el('span', { class: 'fmp-link-line' }),
+			part('0 0 44 44', mid, 'mid'),
+			el('span', { class: 'fmp-link-line' }),
+			part('0 0 56 56', '<path transform="translate(-3 -4) scale(2.6)" stroke-width="1.15" d="M7 18.5a4.5 4.5 0 0 1-.6-8.96 5.75 5.75 0 0 1 11.1 1.2A3.9 3.9 0 0 1 17 18.5z"/>', 'cloud'))
+	}
+
 	/** battery outline, filled to the charge level */
 	function batteryIcon(percent, cls) {
 		const w = Math.max(1.5, Math.round(Math.min(100, Math.max(0, Number(percent) || 0)) / 100 * 12 * 10) / 10)
@@ -222,11 +246,15 @@
 
 	const layers = {} // device id -> { marker, circle }
 	let trail = null
+	let trailCase = null
 	let trailStart = null
 	let trailPoints = []
 	let fitted = {}
 
-	const PIN_ICON = '<svg viewBox="0 0 24 24" class="fmp-icon" aria-hidden="true">' + ICONS.phone + '</svg>'
+	/** written next to the selected phone on the map */
+	function pinTag(d) {
+		return [d.name, ago(d.location.time), d.location.acc ? '±' + distance(d.location.acc) : null].filter(Boolean).join(' · ')
+	}
 
 	function markerIcon(d) {
 		const cls = ['fmp-pin']
@@ -235,7 +263,11 @@
 		if (d.lostMode) cls.push('fmp-pin-lost')
 		if (d.tracking) cls.push('fmp-pin-live')
 		if (d.id === selectedId) cls.push('fmp-pin-selected')
-		return L.divIcon({ className: '', html: '<div class="' + cls.join(' ') + '">' + PIN_ICON + '</div>', iconSize: [36, 36], iconAnchor: [18, 18] })
+		// built as elements, never as an HTML string: the tag carries the phone's name
+		const wrap = el('div', { class: 'fmp-pin-wrap' },
+			el('div', { class: cls.join(' ') }),
+			d.id === selectedId ? el('div', { class: 'fmp-pin-tag', text: pinTag(d) }) : null)
+		return L.divIcon({ className: '', html: wrap, iconSize: [48, 48], iconAnchor: [24, 24] })
 	}
 
 	function drawDevices() {
@@ -251,10 +283,10 @@
 					marker: L.marker(ll, { icon: markerIcon(d), keyboard: false }).addTo(map).on('click', () => select(d.id)),
 					look: '',
 				}
-				lay.marker.bindTooltip(d.name, { direction: 'top', offset: [0, -20], className: 'fmp-tip' })
+				lay.marker.bindTooltip(d.name, { direction: 'top', offset: [0, -26], className: 'fmp-tip' })
 			}
-			const look = [d.online, d.ringing, d.lostMode, d.tracking, d.id === selectedId].join()
-			if (look !== lay.look) { lay.marker.setIcon(markerIcon(d)); lay.look = look } // a new icon restarts its animation
+			const sig = [d.online, d.ringing, d.lostMode, d.tracking, d.id === selectedId, d.id === selectedId ? pinTag(d) : ''].join()
+			if (sig !== lay.look) { lay.marker.setIcon(markerIcon(d)); lay.look = sig } // a new icon restarts its animation
 			lay.marker.setLatLng(ll).setZIndexOffset(d.id === selectedId ? 1000 : 0)
 			lay.marker.setTooltipContent(d.name)
 			lay.circle.setLatLng(ll).setRadius(d.location.acc || 0)
@@ -342,11 +374,12 @@
 			lastHistoryTime = Math.max(lastHistoryTime, p.time)
 		}
 		if (trail && before === trailPoints.length && trailPoints.length > 1) return
-		if (trail) map.removeLayer(trail)
-		if (trailStart) map.removeLayer(trailStart)
-		trail = trailStart = null
+		for (const layer of [trail, trailCase, trailStart]) if (layer) map.removeLayer(layer)
+		trail = trailCase = trailStart = null
 		if (trailPoints.length > 1) {
-			trail = L.polyline(trailPoints, { className: 'fmp-trail', weight: 4, opacity: 0.65, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(map)
+			// a white casing under the coloured line keeps the trail readable on any map
+			trailCase = L.polyline(trailPoints, { className: 'fmp-trail-case', weight: 9, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(map)
+			trail = L.polyline(trailPoints, { className: 'fmp-trail', weight: 4.5, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(map)
 			trailStart = L.circleMarker(trailPoints[0], { className: 'fmp-trail-start', radius: 4, weight: 2, fillOpacity: 1, interactive: false }).addTo(map)
 		}
 	}
@@ -403,7 +436,8 @@
 					'aria-current': d.id === selectedId ? 'true' : null,
 					onclick: () => select(d.id),
 				},
-				el('span', { class: 'fmp-avatar' + (d.ringing ? ' fmp-avatar-ringing' : '') }, icon('phone'), el('span', { class: 'fmp-state fmp-state-' + state })),
+				// the mark: connected, not connected, or busy with something that was asked of it
+				el('span', { class: 'fmp-state fmp-state-' + (d.ringing || d.tracking || d.lostMode ? 'act' : state) + (d.ringing ? ' fmp-state-pulse' : '') }),
 				el('span', { class: 'fmp-item-text' },
 					el('span', { class: 'fmp-item-name', text: d.name }),
 					el('span', { class: 'fmp-item-status', text: [d.role === 'helper' ? d.ownerName : null, listStatus(d)].filter(Boolean).join(' · ') }),
@@ -423,7 +457,6 @@
 		w.hidden = !show
 		if (!show || w.childElementCount) return
 		w.append(el('div', { class: 'fmp-welcome-card' },
-			el('div', { class: 'fmp-beacon' }, icon('phone')),
 			el('h2', { text: t('Find your phone from here') }),
 			el('p', { text: t('See it on the map, make it ring even on silent, or lock it with a message. Add your phone, then install the Android app on it.') }),
 			el('button', { type: 'button', class: 'fmp-btn fmp-btn-primary', onclick: addPhone }, icon('plus'), t('Add phone')),
@@ -448,7 +481,7 @@
 			return
 		}
 		if (openMenu) return // don't pull a menu out from under the pointer
-		const sig = JSON.stringify([d, commands.slice(0, 8), trailPoints.length, historyHours, ringSeconds, ui, Math.floor(now() / 60)])
+		const sig = JSON.stringify([d, devices.length, commands.slice(0, 8), trailPoints.length, historyHours, ringSeconds, ui, Math.floor(now() / 60)])
 		if (sig === panelSig && !force) return
 		// don't rebuild while the user is typing in the panel
 		const active = document.activeElement
@@ -458,29 +491,21 @@
 		panel.replaceChildren(panelContent(d))
 	}
 
-	function statusLine(d) {
-		const [state, label] = presence(d)
-		const detail = state === 'on' ? t('rings within seconds')
-			: state === 'off' ? t('last seen {when}', { when: ago(d.lastContact) })
-				: state === 'saver' ? t('checked in {when}', { when: ago(d.lastContact) })
-					: t('waiting for the phone')
-		return el('p', { class: 'fmp-status' },
-			el('span', { class: 'fmp-state fmp-state-' + state }),
-			el('strong', { text: label }),
-			el('span', { class: 'fmp-muted', text: ' · ' + detail }))
-	}
-
-	function stat(ic, value, label, cls) {
-		return el('div', { class: 'fmp-stat' + (cls ? ' ' + cls : '') }, ic,
-			el('div', {}, el('div', { class: 'fmp-stat-value', text: value }), el('div', { class: 'fmp-stat-label', text: label })))
-	}
+	const stat = (label, value, cls) => el('div', { class: 'fmp-stat' + (cls ? ' ' + cls : '') },
+		el('div', { class: 'fmp-stat-label', text: label }), el('div', { class: 'fmp-stat-value', text: value }))
 
 	function panelContent(d) {
 		const isOwner = d.role === 'owner'
 		const frag = document.createDocumentFragment()
 		const post = (path, body, msg) => act(() => api('POST', 'api/devices/' + d.id + '/' + path, body), msg)
 
-		// --- who and how it is
+		// --- who and how it is: name, model, the picture of its link, and one line that says the same in words
+		const [state, label] = presence(d)
+		const detail = state === 'on' ? t('rings within seconds')
+			: state === 'off' ? t('last seen {when}', { when: ago(d.lastContact) })
+				: state === 'saver' ? t('checked in {when}', { when: ago(d.lastContact) })
+					: t('waiting for the phone')
+		const model = [d.role === 'helper' ? t('{name}\'s phone', { name: d.ownerName }) : null, d.model].filter(Boolean).join(' · ') || t('Android phone')
 		const more = el('button', { type: 'button', class: 'fmp-btn fmp-btn-icon', 'aria-label': t('More actions'), title: t('More actions'), 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('more'))
 		more.addEventListener('click', () => showMenu(more, isOwner ? [
 			{ label: t('Rename'), icon: 'pencil', onclick: () => rename(d) },
@@ -490,77 +515,81 @@
 		] : [
 			{ label: t('Stop helping with this phone'), icon: 'leave', danger: true, onclick: () => confirmDo(t('Stop helping?'), t('{name} disappears from your list. {owner} can add you again.', { name: d.name, owner: d.ownerName }), t('Stop helping'), () => act(() => api('DELETE', 'api/devices/' + d.id + '/helpers/' + encodeURIComponent(ME)), t('Removed'))) },
 		]))
-		frag.append(el('header', { class: 'fmp-panel-head' },
-			el('div', { class: 'fmp-panel-title' },
-				el('h2', { text: d.name }),
-				el('div', { class: 'fmp-muted', text: [d.role === 'helper' ? t('{name}\'s phone', { name: d.ownerName }) : null, d.model].filter(Boolean).join(' · ') || t('Android phone') }),
+		frag.append(el('header', { class: 'fmp-ph' },
+			el('div', { class: 'fmp-ph-top' },
+				el('span', { class: 'fmp-cap', text: t('Phone {n} of {total}', { n: devices.indexOf(d) + 1, total: devices.length }) }),
+				el('button', { type: 'button', class: 'fmp-btn fmp-btn-icon', 'aria-label': t('Center map on phone'), title: t('Center map on phone'), disabled: !d.location, onclick: () => focusDevice(d, true) }, icon('locate')),
+				more,
 			),
-			el('button', { type: 'button', class: 'fmp-btn fmp-btn-icon', 'aria-label': t('Center map on phone'), title: t('Center map on phone'), disabled: !d.location, onclick: () => focusDevice(d, true) }, icon('locate')),
-			more,
+			el('h2', { text: d.name }),
+			el('p', { class: 'fmp-ph-sub', text: model }),
+			linkArt(state),
+			el('div', { class: 'fmp-ph-tags' },
+				el('span', { class: 'fmp-ph-status' }, el('span', { class: 'fmp-state fmp-state-' + state }), label + ' · ' + (d.ringing ? t('ringing now') : detail)),
+				d.lostMode ? el('span', { class: 'fmp-tag-lost', text: t('Lost') }) : null),
 		))
-		frag.append(statusLine(d))
+		const body = el('div', { class: 'fmp-pb' })
+		frag.append(body)
 
 		if (!d.paired && isOwner) {
-			frag.append(el('div', { class: 'fmp-notice' },
+			body.append(el('div', { class: 'fmp-notice' },
 				el('p', { text: t('This phone has not connected yet. Pairing codes stop working after 1 hour.') }),
 				el('button', { type: 'button', class: 'fmp-btn', onclick: () => repair(d) }, t('New pairing code')),
 			))
 		}
 
+		const hasBattery = d.battery !== null && d.battery !== undefined
+		const low = hasBattery && d.battery <= 15 && !d.charging ? 'fmp-low' : ''
 		const stats = el('div', { class: 'fmp-stats' })
-		if (d.battery !== null && d.battery !== undefined) {
-			stats.append(stat(batteryIcon(d.battery), d.battery + '%', d.charging ? t('Charging') : t('Battery'), d.battery <= 15 && !d.charging ? 'fmp-low' : ''))
-		}
-		if (d.location) {
-			stats.append(stat(icon('pin'), capital(ago(d.location.time)), d.location.acc ? t('Located, within {d}', { d: distance(d.location.acc) }) : t('Located')))
-		} else {
-			stats.append(stat(icon('pin'), t('No location yet'), t('Use Locate to ask for one')))
-		}
-		frag.append(stats)
+		stats.append(stat(d.charging ? t('Charging') : t('Battery'), hasBattery ? d.battery + '%' : '–', low))
+		stats.append(
+			stat(t('Located'), d.location ? capital(ago(d.location.time)) : t('Not yet')),
+			stat(t('Accuracy'), d.location && d.location.acc ? '±' + distance(d.location.acc) : '–'),
+			stat(t('Last contact'), capital(ago(d.lastContact))))
+		body.append(stats)
 
 		// --- the two things people come here for
-		const ringTile = d.ringing
-			? el('div', { class: 'fmp-tile fmp-tile-alert' },
-				el('button', { type: 'button', class: 'fmp-tile-main', onclick: () => post('stop', undefined, t('Stop sent')) },
-					icon('stop'), el('span', { class: 'fmp-tile-title', text: t('Stop ringing') }), el('span', { class: 'fmp-tile-sub', text: t('Ringing now') })))
-			: (() => {
-				const pick = el('button', { type: 'button', class: 'fmp-tile-opt', 'aria-label': t('Ring for {time}', { time: durationLabel(ringSeconds) }), 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, durationLabel(ringSeconds), icon('chevron'))
-				pick.addEventListener('click', () => showMenu(pick, DURATIONS.map(([v, label]) => ({ label, checked: v === ringSeconds, onclick: () => { ringSeconds = v; renderPanel() } }))))
-				return el('div', { class: 'fmp-tile' },
-					el('button', { type: 'button', class: 'fmp-tile-main', onclick: () => post('ring', { seconds: ringSeconds }, t('Ring sent to the phone')) },
-						icon('sound'), el('span', { class: 'fmp-tile-title', text: t('Ring') }), el('span', { class: 'fmp-tile-sub', text: t('Loud, even on silent') })),
-					pick)
-			})()
+		const tile = (cls, ic, title, sub, onclick, opt) => el('div', { class: 'fmp-tile ' + cls + (opt ? ' fmp-tile-has-opt' : '') },
+			el('button', { type: 'button', class: 'fmp-tile-main', onclick },
+				el('span', { class: 'fmp-tile-blob' }, icon(ic)), el('span', { class: 'fmp-tile-title', text: title }), el('span', { class: 'fmp-tile-sub', text: sub })),
+			opt)
+		let ringTile
+		if (d.ringing) {
+			ringTile = tile('fmp-tile-ring fmp-tile-alert', 'stop', t('Stop ringing'), t('Ringing now'), () => post('stop', undefined, t('Stop sent')))
+		} else {
+			const pick = el('button', { type: 'button', class: 'fmp-tile-opt', 'aria-label': t('Ring for {time}', { time: durationLabel(ringSeconds) }), 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, durationLabel(ringSeconds), icon('chevron'))
+			pick.addEventListener('click', () => showMenu(pick, DURATIONS.map(([v, label]) => ({ label, checked: v === ringSeconds, onclick: () => { ringSeconds = v; renderPanel() } }))))
+			ringTile = tile('fmp-tile-ring', 'sound', t('Ring'), t('Loud, even on silent'), () => post('ring', { seconds: ringSeconds }, t('Ring sent to the phone')), pick)
+		}
 		const trackTile = d.tracking
-			? el('div', { class: 'fmp-tile fmp-tile-on' },
-				el('button', { type: 'button', class: 'fmp-tile-main', onclick: () => post('locate', { seconds: 0 }, t('Stopping live location')) },
-					icon('locate'), el('span', { class: 'fmp-tile-title', text: t('Stop locating') }), el('span', { class: 'fmp-tile-sub', text: t('Live until {time}', { time: clockTime(d.trackingUntil) }) })))
-			: el('div', { class: 'fmp-tile' },
-				el('button', { type: 'button', class: 'fmp-tile-main', onclick: () => { fitted[d.id] = false; post('locate', { seconds: 600 }, t('Asking the phone for its live location')) } },
-					icon('locate'), el('span', { class: 'fmp-tile-title', text: t('Locate live') }), el('span', { class: 'fmp-tile-sub', text: t('Follows it for 10 min') })))
-		frag.append(el('div', { class: 'fmp-tiles' }, ringTile, trackTile))
+			? tile('fmp-tile-locate fmp-tile-on', 'locate', t('Stop locating'), t('Until {time}', { time: clockTime(d.trackingUntil) }),
+				() => post('locate', { seconds: 0 }, t('Stopping live location')))
+			: tile('fmp-tile-locate', 'locate', t('Locate live'), t('10 min'),
+				() => { fitted[d.id] = false; post('locate', { seconds: 600 }, t('Asking the phone for its live location')) })
+		body.append(el('div', { class: 'fmp-tiles' }, ringTile, trackTile))
 
 		// --- lost mode
-		frag.append(lostSection(d, post))
+		body.append(lostSection(d, post))
 
 		// --- trail
 		const HOURS = [[1, t('1 h')], [6, t('6 h')], [24, t('24 h')], [168, t('7 d')]]
-		frag.append(el('div', { class: 'fmp-row fmp-row-split' },
+		body.append(el('div', { class: 'fmp-row fmp-row-split fmp-trail-row' },
 			el('span', { class: 'fmp-row-label', id: 'fmp-trail-label', title: t('{n} points', { n: trailPoints.length }) }, icon('trail'), t('Trail on map')),
 			el('div', { class: 'fmp-seg', role: 'radiogroup', 'aria-labelledby': 'fmp-trail-label' }, HOURS.map(([v, label]) =>
 				el('button', { type: 'button', role: 'radio', 'aria-checked': String(v === historyHours), class: v === historyHours ? 'fmp-seg-on' : null, onclick: () => { historyHours = v; refresh().catch(e => toast(e.message, true)) } }, label))),
 		))
 
 		// --- helpers
-		if (isOwner) frag.append(helpersSection(d))
+		if (isOwner) body.append(helpersSection(d))
 
 		// --- activity
 		if (commands.length) {
 			const names = { ring: [t('Ring'), 'sound'], stop: [t('Stop ringing'), 'stop'], track: [t('Locate live'), 'locate'] }
 			const states = { pending: t('Waiting for phone'), delivered: t('Received'), done: t('Done'), failed: t('Failed'), expired: t('Not delivered') }
+			const marks = { pending: 'new', delivered: 'act', done: 'on', failed: 'off', expired: 'off' }
 			const toggle = el('button', { type: 'button', class: 'fmp-section-toggle', 'aria-expanded': String(ui.activityOpen), onclick: () => { ui.activityOpen = !ui.activityOpen; renderPanel() } },
 				el('span', { text: t('Recent activity') }), icon('chevron'))
-			frag.append(el('section', { class: 'fmp-section' }, toggle,
+			body.append(el('section', { class: 'fmp-section fmp-activity' }, toggle,
 				ui.activityOpen ? el('ul', { class: 'fmp-log' }, commands.slice(0, 8).map(c => {
 					const stopTrack = c.type === 'track' && c.payload && c.payload.seconds === 0
 					const [name, ic] = stopTrack ? [t('Stop live location'), 'stop'] : (names[c.type] || [c.type, 'phone'])
@@ -568,7 +597,7 @@
 						el('div', { class: 'fmp-log-text' },
 							el('div', { text: name }),
 							el('div', { class: 'fmp-muted fmp-small', text: [c.by, ago(c.created), c.result].filter(Boolean).join(' · ') })),
-						el('span', { class: 'fmp-log-state fmp-log-' + c.status, text: states[c.status] || c.status }))
+						el('span', { class: 'fmp-log-state fmp-log-' + c.status }, el('span', { class: 'fmp-state fmp-state-' + (marks[c.status] || 'new') }), states[c.status] || c.status))
 				})) : null))
 		}
 		return frag
@@ -577,12 +606,14 @@
 	function lostSection(d, post) {
 		const open = d.lostMode || ui.lostOpen
 		const head = d.lostMode
-			? el('div', { class: 'fmp-lost-head' }, icon('lock'), el('div', {}, el('strong', { text: t('Lost mode is on') }), el('div', { class: 'fmp-small', text: t('The phone shows your message and keeps sending its location.') })))
+			? el('div', { class: 'fmp-lost-head' }, icon('lock'), el('div', {}, el('strong', { text: t('Lost mode is on') }), el('div', { class: 'fmp-small', text: t('The device shows your message and keeps sending its location.') })),
+				el('span', { class: 'fmp-tag-lost', text: t('Lost') }))
 			: el('button', { type: 'button', class: 'fmp-lost-head', 'aria-expanded': String(open), onclick: () => { ui.lostOpen = !ui.lostOpen; renderPanel(true) } },
-				icon('lock'), el('div', {}, el('strong', { text: t('Lost mode') }), el('div', { class: 'fmp-muted fmp-small', text: t('Show a message, keep tracking') })), icon('chevron', 'fmp-chev'))
+				icon('lock'), el('div', {}, el('strong', { text: t('Lost mode') }), el('div', { class: 'fmp-muted fmp-small fmp-lost-sub', text: t('Show a message, keep tracking') })),
+				el('span', { class: 'fmp-lost-state', text: t('Off') }), icon('chevron', 'fmp-chev'))
 		if (!open) return el('section', { class: 'fmp-lost' }, head)
 		const msg = el('textarea', {
-			rows: 2, maxlength: 500, 'aria-label': t('Message on the lock screen'), placeholder: t('Message for whoever finds it, for example: "Please call 555-0100."'),
+			rows: 2, maxlength: 500, 'aria-label': t('Message on the lock screen'), placeholder: t('Message for whoever finds this device, for example: "Please call 555-0100."'),
 			oninput: e => { lostDraft = e.target.value },
 		})
 		msg.value = lostDraft !== null ? lostDraft : (d.lostMessage || '')
@@ -621,9 +652,9 @@
 				}, 250)
 			},
 		})
-		return el('section', { class: 'fmp-section' },
+		return el('section', { class: 'fmp-section fmp-people' },
 			el('h3', { class: 'fmp-section-title' }, t('People who can help')),
-			el('p', { class: 'fmp-muted fmp-small', text: t('They can see this phone, ring it and turn on lost mode. You are notified when they do.') }),
+			el('p', { class: 'fmp-muted fmp-small fmp-section-hint', text: t('They can see this phone, ring it and turn on lost mode. You are notified when they do.') }),
 			d.helpers.length ? el('ul', { class: 'fmp-helpers' }, d.helpers.map(h => el('li', {},
 				person(h.uid, h.name),
 				el('span', { class: 'fmp-helper-name', text: h.name }),

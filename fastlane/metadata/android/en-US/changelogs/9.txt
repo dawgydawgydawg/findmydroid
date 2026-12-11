@@ -1,0 +1,6 @@
+A sharper look:
+• Status as a picture: device, link and cloud, green while connected and red when not.
+• The ringing screen is drawn like an incoming call, with a round stop button.
+• Pair, Unpair and "Paste a pairing link" are sheets in the app's own style.
+• Finder-facing screens say "device" ("This device is lost").
+• Fixed: unpairing no longer logs a false connection error.

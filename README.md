@@ -171,3 +171,7 @@ AGPL-3.0-or-later (see `LICENSE`). Bundled: [Leaflet](https://leafletjs.com) 1.9
 `nextcloud-app/findmydroid/licenses/leaflet-LICENSE`) and
 [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4 (MIT, header in
 `js/qrcode.js`).
+
+Fonts, in both apps, cut down to Latin characters: [Archivo](https://github.com/Omnibus-Type/Archivo) and a
+subset of [IBM Plex Mono](https://github.com/IBM/plex) renamed "FMD Mono" ("Plex" is a reserved font name),
+both under the SIL Open Font License 1.1 (see `LICENSES/`).
