@@ -143,7 +143,10 @@ class TileController extends Controller {
 			return new DataDisplayResponse('', Http::STATUS_BAD_GATEWAY);
 		}
 		$r = new DataDisplayResponse($data, Http::STATUS_OK, ['Content-Type' => $type]);
-		$r->cacheFor(86400);
+		// Cache in the browser for as long as we keep tiles server-side (7 days), so a
+		// pan-back or revisit does not re-hit Nextcloud (each tile request is a full
+		// app+DB bootstrap, which under load can exhaust Apache workers / DB connections).
+		$r->cacheFor(604800);
 		return $r;
 	}
 

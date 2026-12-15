@@ -242,7 +242,9 @@
 	L.control.zoom({ position: 'bottomleft' }).addTo(map)
 	// when tiles come straight from a tile server, send our origin as Referer (Nextcloud's page policy is
 	// no-referrer, and OpenStreetMap refuses browser tile requests without one)
-	L.tileLayer(root.dataset.tiles, { maxZoom: 19, attribution: root.dataset.attribution, referrerPolicy: 'strict-origin-when-cross-origin' }).addTo(map)
+	// updateWhenIdle + keepBuffer 0: only fetch tiles after a pan/zoom settles and don't
+	// preload offscreen tiles, so a map load can't flood Nextcloud with tile requests at once.
+	L.tileLayer(root.dataset.tiles, { maxZoom: 19, attribution: root.dataset.attribution, referrerPolicy: 'strict-origin-when-cross-origin', updateWhenIdle: true, keepBuffer: 0 }).addTo(map)
 
 	const layers = {} // device id -> { marker, circle }
 	let trail = null
