@@ -3,8 +3,10 @@ package io.github.dawgydawgydawg.findmydroid
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
@@ -76,6 +78,7 @@ class GuardService : Service() {
     private var pollThread: Thread? = null
     @Volatile private var running = true
     private var wakeLock: PowerManager.WakeLock? = null
+    private var powerReceiver: BroadcastReceiver? = null
 
     // state
     @Volatile var ringingUntil = 0L; private set
@@ -114,7 +117,54 @@ class GuardService : Service() {
                 acquire()
             }
         worker.scheduleWithFixedDelay({ tick() }, 5, 5, TimeUnit.SECONDS)
+        PowerLog.add(PowerField.STARTS)
+        syncPowerLog()
         if (prefs.lostMode) applyLost(true, prefs.lostMessage)
+    }
+
+    /**
+     * Battery log (off by default): while it is on, note when the screen, Android's idle mode and the charger
+     * change, and tell the log what is running in here. Called at start and when the log is switched on or off.
+     */
+    fun syncPowerLog() {
+        if (!PowerLog.on) {
+            powerReceiver?.let { runCatching { unregisterReceiver(it) } }
+            powerReceiver = null
+            return
+        }
+        val pm = getSystemService(PowerManager::class.java)
+        if (powerReceiver == null) {
+            val r = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    when (i.action) {
+                        Intent.ACTION_SCREEN_ON -> PowerLog.state(PowerLog.S.SCREEN, true)
+                        Intent.ACTION_SCREEN_OFF -> PowerLog.state(PowerLog.S.SCREEN, false)
+                        PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> PowerLog.state(PowerLog.S.DOZE, pm.isDeviceIdleMode)
+                        // a record is either on battery or on the charger: start a new one now
+                        Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED -> {
+                            val plugged = i.action == Intent.ACTION_POWER_CONNECTED
+                            runCatching { worker.execute { PowerLog.sample(this@GuardService, onCharger = plugged) } }
+                        }
+                    }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+            }
+            // all five come from Android itself, so the receiver is closed to other apps
+            ContextCompat.registerReceiver(this, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            powerReceiver = r
+        }
+        PowerLog.state(PowerLog.S.SCREEN, pm.isInteractive)
+        PowerLog.state(PowerLog.S.DOZE, pm.isDeviceIdleMode)
+        PowerLog.state(PowerLog.S.SERVICE, true)
+        PowerLog.state(PowerLog.S.WAKELOCK, wakeLock?.isHeld == true)
+        PowerLog.state(PowerLog.S.UPDATES, stopUpdates != null)
+        PowerLog.state(PowerLog.S.RING, siren.playing)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -143,6 +193,10 @@ class GuardService : Service() {
         stopUpdates?.invoke()
         worker.shutdownNow()
         runCatching { wakeLock?.release() }
+        powerReceiver?.let { runCatching { unregisterReceiver(it) } }
+        powerReceiver = null
+        PowerLog.S.entries.forEach { PowerLog.state(it, false) }
+        PowerLog.sample(this, save = true)
         NotificationManagerCompat.from(this).cancel(ALERT_NOTIF_ID)
         onChange?.invoke()
         super.onDestroy()
@@ -232,6 +286,7 @@ class GuardService : Service() {
         History.add(this, History.Kind.ERROR, msg ?: "No longer paired")
         prefs.lastError = msg
         siren.stop()
+        PowerLog.state(PowerLog.S.RING, false)
         prefs.unpair()
         notifyInfo("Find My Droid is no longer paired", "Open the app and pair again from Nextcloud.")
         onChange?.invoke()
@@ -298,6 +353,7 @@ class GuardService : Service() {
         ringingUntil = System.currentTimeMillis() + secs * 1000L
         if (!siren.playing) ringingSince = System.currentTimeMillis()
         siren.start()
+        PowerLog.state(PowerLog.S.RING, true)
         ringStopTask?.cancel(false)
         ringStopTask = worker.schedule({ stopRing("rang for ${duration(secs)}, nobody stopped it") }, secs.toLong(), TimeUnit.SECONDS)
         showAlert(message)
@@ -311,6 +367,7 @@ class GuardService : Service() {
         ringStopTask?.cancel(false)
         val was = siren.playing
         siren.stop()
+        PowerLog.state(PowerLog.S.RING, false)
         ringingUntil = 0
         ringingSince = 0
         if (!prefs.lostMode) NotificationManagerCompat.from(this).cancel(ALERT_NOTIF_ID) else showAlert(null)
@@ -359,6 +416,7 @@ class GuardService : Service() {
         val (batt, _) = Locator.battery(this)
         fixes.add(Locator.toJson(loc, batt))
         while (fixes.size > 1000) fixes.poll()
+        PowerLog.add(PowerField.UPDATES)
     }
 
     @Synchronized
@@ -373,11 +431,13 @@ class GuardService : Service() {
         stopUpdates = null
         updatesInterval = want
         if (want > 0) stopUpdates = Locator.startUpdates(this, want, listener)
+        PowerLog.state(PowerLog.S.UPDATES, stopUpdates != null)
     }
 
     /** every 5 s: end tracking when due, send queued fixes at the current pace */
     private fun tick() {
         try {
+            PowerLog.tick(this)
             if (trackingUntil != 0L && !tracking) stopTracking("Live location sharing ended")
             val pace = updatesInterval.takeIf { it > 0 } ?: Long.MAX_VALUE
             val due = fixes.isNotEmpty() && System.currentTimeMillis() - lastSent >= pace - 500

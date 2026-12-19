@@ -12,6 +12,7 @@ import android.location.LocationManager
 import android.location.LocationRequest
 import android.os.BatteryManager
 import android.os.CancellationSignal
+import android.os.SystemClock
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
@@ -56,6 +57,7 @@ object Locator {
         val lm = lm(ctx)
         val provs = providers(ctx)
         if (provs.isEmpty()) return lastKnown(ctx)
+        val began = SystemClock.elapsedRealtime()
         val results = java.util.Collections.synchronizedList(mutableListOf<Location>())
         val latch = CountDownLatch(provs.size)
         val signals = provs.map { CancellationSignal() }
@@ -76,7 +78,9 @@ object Locator {
             if (results.any { it.hasAccuracy() && it.accuracy <= 25f }) break
         }
         signals.forEach { it.cancel() }
-        return best(results.toList()) ?: lastKnown(ctx)
+        val fresh = best(results.toList())
+        PowerLog.fix(SystemClock.elapsedRealtime() - began, fresh != null)
+        return fresh ?: lastKnown(ctx)
     }
 
     fun best(list: List<Location>): Location? {

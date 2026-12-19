@@ -206,7 +206,7 @@ class MainActivity : Activity() {
         val state = listOf(
             topInset, prefs.paired, prefs.serverName, prefs.deviceName, prefs.ownerName, prefs.lastError, prefs.instant, prefs.lostMode,
             svc?.online, svc?.ringing, svc?.tracking, checks.map { it.ok to it.enabled }, Locator.locationEnabled(this),
-            history, setupOpen,
+            history, setupOpen, PowerLog.on, PowerLog.hasData(this),
             // the readouts count in minutes, "Next try" in steps of the 5 s tick
             if (prefs.paired) System.currentTimeMillis() / 60_000 else 0,
             if (down) (svc?.nextTryAt ?: 0) / 5000 else 0,
@@ -412,8 +412,18 @@ class MainActivity : Activity() {
             prefs.instant = on
             History.add(this, History.Kind.INFO, if (on) "Instant mode on: always connected" else "Battery saver on: checking in every 15 min")
             if (on) GuardService.start(this) // when off, the service stops itself after its current wait
+            PowerLog.sample(this) // the battery log keeps the two modes in separate records
             main.postDelayed({ render() }, 500)
         }.apply { contentDescription = "Instant response, " + if (prefs.instant) "on" else "off" }
+        val logging = PowerLog.on
+        val powerLog = ui.row("Battery log",
+            if (logging) "On: notes what the app does and how the battery drains. It stays on this phone."
+            else "Off. Turn it on to find out what uses power.", ui.toggle(logging)) {
+            PowerLog.enable(this, !logging)
+            GuardService.instance?.syncPowerLog()
+            render()
+        }.apply { contentDescription = "Battery log, " + if (logging) "on" else "off" }
+        val powerLogOpen = if (logging || PowerLog.hasData(this)) ui.row("Show the battery log") { showPowerLog() } else null
         val setup: Array<View?> = when {
             missing > 0 -> emptyArray()
             setupOpen -> checks.map { doneRow(it) }.toTypedArray()
@@ -423,6 +433,8 @@ class MainActivity : Activity() {
         val who = listOf(prefs.deviceName.takeIf { it.isNotBlank() }?.let { "“$it”" }, prefs.ownerName.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" · ")
         add(ui.rows(
             instant,
+            powerLog,
+            powerLogOpen,
             *setup,
             Links.nextcloudPage(prefs.api, prefs.token)?.let { linkRow("Open this phone in Nextcloud", who.ifBlank { null }, it) },
             ui.row("Away from home",
@@ -526,6 +538,41 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             addView(box, LinearLayout.LayoutParams(MATCH_PARENT, ui.px(246)))
         }
+    }
+
+    // ------------------------------------------------------ battery log
+
+    /** the figures of the last 24 hours, and a way to hand the whole log to someone who can read it */
+    private fun showPowerLog() {
+        PowerLog.sample(this)
+        val now = System.currentTimeMillis()
+        val all = PowerLog.records(this)
+        val day = PowerSummary(PowerReport.lastDay(all, now))
+        val sheet = ui.sheet("Battery log", when {
+            day.totalMs < 60_000 -> "Nothing logged yet"
+            day.totalMs >= PowerReport.DAY_MS - 30 * 60_000 -> "Last 24 hours"
+            else -> "Last " + PowerReport.span(day.totalMs)
+        })
+        if (day.totalMs >= 60_000) sheet.add(ui.facts(*day.facts().map { it.first to it.second as CharSequence }.toTypedArray()))
+        sheet.add(ui.note((if (PowerLog.on) "" else "The log is switched off; this is what it held. ") +
+            "The battery figures are for the whole phone, not only this app. The log holds no locations and stays on this phone unless you share it."), 16)
+        sheet.add(ui.buttonRow(
+            ui.button("Clear", Ui.Kind.SECONDARY) {
+                PowerLog.clear(this)
+                sheet.dismiss()
+                render()
+            }.apply { contentDescription = "Clear the battery log" },
+            ui.button("Share the log", Ui.Kind.GO) {
+                sheet.dismiss()
+                val about = "App ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}" +
+                    " · Android ${android.os.Build.VERSION.RELEASE} · instant response ${if (prefs.instant) "on" else "off"}"
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Find My Droid battery log")
+                    .putExtra(Intent.EXTRA_TEXT, PowerReport.text(about, all, now, java.time.ZoneId.systemDefault()))
+                runCatching { startActivity(Intent.createChooser(send, null)) }.onFailure { toast("No app found to share the log with") }
+            },
+        ), 20)
+        show(sheet)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

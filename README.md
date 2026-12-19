@@ -75,6 +75,12 @@ that same signed APK. The GitHub and F-Droid builds are interchangeable and upda
   150 events (connects and drop-outs, rings, live location, lost mode, locations sent), colour-coded
   and newest first. The history stays on the phone: no coordinates, not in backups, *Clear history*
   wipes it. The standby notification reads *Connected to your-server*.
+* **Battery log** (switch in the phone app, off by default). For finding out what costs power: in
+  records of about an hour the app notes what it did (calls to Nextcloud, bytes, location fixes,
+  processor time, wake lock) and what the phone's battery did meanwhile (charge used, deep sleep,
+  screen on). *Show the battery log* has the last 24 hours; *Share the log* hands all of it to
+  another app as text. It stays on the phone unless you share it: no locations, no server name, not
+  in backups, about two weeks at most.
 * **Retention.** Hourly job: location history kept `history_days` (default 7, `0` = keep only
   the last known position), commands not picked up within 1 h expire, command log kept 30 days.
   Location history is part of your database backups: choose `history_days` with that in mind.

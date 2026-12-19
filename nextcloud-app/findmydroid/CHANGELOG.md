@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.6.0 – 2026-12-19
+
+A battery log in the Android app, to find out what costs power. The Nextcloud app itself is unchanged.
+
+### Added
+- Android: **Battery log** (Settings, off by default). While it is on, the app notes in records of
+  about an hour:
+  - what it did: calls to Nextcloud and their bytes, on Wi-Fi or mobile data, location fixes and the
+    time spent waiting for them, processor time, time holding a wake lock;
+  - what the phone did meanwhile: battery used, time in deep sleep, screen on.
+
+  *Show the battery log* gives the figures of the last 24 hours, and *Share the log* hands the whole
+  log to another app as text. The log stays on the phone unless you share it, holds no locations and
+  no server name, is not in backups and keeps about two weeks. While it is off nothing is counted
+  or written. It adds no wake-ups of its own.
+
+## 1.5.1 – 2026-12-14
+
+### Changed
+- Nextcloud page: map tiles are cached in the browser for 7 days instead of 1, and the map loads
+  tiles only once it stops moving. Fewer requests to the server.
+
 ## 1.5.0 – 2026-12-11
 
 A sharper look for both parts, picked over several rounds of previews. Nothing changes in how phones

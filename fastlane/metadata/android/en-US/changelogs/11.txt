@@ -1,0 +1,4 @@
+New: a battery log, to find out what costs power (Settings, off by default).
+• Notes what the app does (calls to Nextcloud, location fixes, processor time) next to how the battery drains and how long the phone sleeps.
+• "Show the battery log" has the last 24 hours; "Share the log" hands it on as text.
+• Stays on the phone unless you share it. No locations. Nothing is recorded while it is off.

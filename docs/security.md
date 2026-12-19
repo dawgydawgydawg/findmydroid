@@ -119,6 +119,11 @@ a narrower token:
   - since 1.3.0 that dialog ignores taps that come through an overlay (tapjacking).
 - **Stays off backups.** The app's data is excluded from cloud backups and device transfer
   (`allowBackup=false` plus data extraction rules).
+- **The battery log is opt-in and stays on the phone** (since 1.6.0). It is off by default. While on,
+  it counts what the app did (requests, bytes, location fixes asked for, processor time) and reads the
+  phone's battery level; it stores no locations, no server name and no token. It sits in the app's
+  private storage, is excluded from backups, keeps about two weeks, and leaves the phone only when
+  the user shares it through Android's share sheet.
 - **No dangerous permissions:** no device admin, accessibility service, SMS, microphone, camera,
   contacts or file access. Every permission it asks for is listed with its reason in the README.
 - **Always visible.** A permanent notification shows while the app is connected, so it can't track

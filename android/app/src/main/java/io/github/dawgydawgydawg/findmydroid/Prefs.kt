@@ -33,6 +33,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("instant", true)
         set(v) = p.edit { putBoolean("instant", v) }
 
+    /** the battery log (see [PowerLog]); off unless the user turns it on */
+    var powerLog: Boolean
+        get() = p.getBoolean("powerLog", false)
+        set(v) = p.edit { putBoolean("powerLog", v) }
+
     var lostMode: Boolean
         get() = p.getBoolean("lostMode", false)
         set(v) = p.edit { putBoolean("lostMode", v) }

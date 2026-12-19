@@ -1,0 +1,1 @@
+No change in the Android app. The Nextcloud page asks the server for fewer map tiles.

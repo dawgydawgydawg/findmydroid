@@ -1,5 +1,6 @@
 package io.github.dawgydawgydawg.findmydroid
 
+import android.os.SystemClock
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -28,6 +29,8 @@ class Api(private val base: String, val token: String) {
         val url = URL(base.trimEnd('/') + "/" + path)
         if (url.protocol != "https") throw IOException("Only https servers are allowed")
         val c = url.openConnection() as HttpURLConnection
+        val began = SystemClock.elapsedRealtime()
+        var ok = false
         try {
             c.requestMethod = method
             c.connectTimeout = 15_000
@@ -53,8 +56,9 @@ class Api(private val base: String, val token: String) {
                 val msg = raw?.let { runCatching { JSONObject(it).optString("message") }.getOrNull() ?: it.take(120) }
                 throw IOException("Server said HTTP $code" + (msg?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""))
             }
-            return JSONObject(readLimited(c.inputStream, MAX_RESPONSE))
+            return JSONObject(readLimited(c.inputStream, MAX_RESPONSE)).also { ok = true }
         } finally {
+            PowerLog.request(path, SystemClock.elapsedRealtime() - began, ok)
             c.disconnect()
         }
     }

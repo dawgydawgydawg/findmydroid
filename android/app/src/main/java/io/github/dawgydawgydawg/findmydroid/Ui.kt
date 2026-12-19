@@ -262,6 +262,7 @@ class Ui(private val ctx: Context) {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = px(44)
+        setPadding(0, px(6), 0, px(6)) // only shows when the value runs over two lines
         addView(cap(name), LinearLayout.LayoutParams(px(104), WRAP_CONTENT))
         addView(label(value, 15f, ink, bold = true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         contentDescription = "$name: $value"

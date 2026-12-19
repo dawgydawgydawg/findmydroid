@@ -12,6 +12,16 @@ import org.json.JSONObject
  */
 class HeartbeatWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
+        PowerLog.add(PowerField.WORKER)
+        return try {
+            work()
+        } finally {
+            // in battery-saver mode this is the only moment the battery log is brought up to date and saved
+            PowerLog.sample(applicationContext, save = GuardService.instance == null)
+        }
+    }
+
+    private fun work(): Result {
         val ctx = applicationContext
         val prefs = Prefs(ctx)
         if (!prefs.paired) return Result.success()

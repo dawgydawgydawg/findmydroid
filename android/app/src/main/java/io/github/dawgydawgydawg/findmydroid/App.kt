@@ -45,6 +45,7 @@ class App : Application() {
         nm.createNotificationChannel(NotificationChannel(CH_INFO, "Problems", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "When the phone is no longer paired"
         })
+        PowerLog.init(this)
         if (Prefs(this).paired) scheduleHeartbeat(this)
     }
 }
