@@ -24,6 +24,22 @@ class CommandMapper extends QBMapper {
 		return $this->findEntities($qb);
 	}
 
+	/**
+	 * Commands the phone was given before $deliveredBefore and has not answered, created after $createdAfter.
+	 *
+	 * @return Command[] oldest first
+	 */
+	public function findUnanswered(int $deviceId, int $deliveredBefore, int $createdAfter): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')->from($this->getTableName())
+			->where($qb->expr()->eq('device_id', $qb->createNamedParameter($deviceId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('status', $qb->createNamedParameter(Command::STATUS_DELIVERED)))
+			->andWhere($qb->expr()->lt('delivered_at', $qb->createNamedParameter($deliveredBefore, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->gte('created_at', $qb->createNamedParameter($createdAfter, IQueryBuilder::PARAM_INT)))
+			->orderBy('id', 'ASC');
+		return $this->findEntities($qb);
+	}
+
 	/** @return Command[] newest first */
 	public function findRecent(int $deviceId, int $limit = 15): array {
 		$qb = $this->db->getQueryBuilder();

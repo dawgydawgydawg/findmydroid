@@ -1,0 +1,6 @@
+Much less battery use in instant mode.
+• The phone now sleeps while it waits for Nextcloud; the answer wakes it. A ring still arrives within a second or two.
+• Calls to Nextcloud wait up to 280 s instead of 25 s (needs the Nextcloud app 1.7.0; otherwise 30 s).
+• Network changes reconnect at once.
+• A command whose answer got lost is handed over again and runs once.
+• Battery log: a charger cutting in and out no longer floods the log; new "Waiting" line.

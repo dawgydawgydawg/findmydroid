@@ -21,8 +21,8 @@ import java.io.File
  * Kept on the phone only (app-private files, excluded from backups), about two weeks at most.
  * It leaves the phone only when the user shares it. No locations and no server name are stored.
  *
- * It adds no wake-ups of its own: the guard service samples once a minute from the tick it already runs,
- * the 15-minute check samples when it runs anyway.
+ * It adds no wake-ups of its own: the guard service samples at most once a minute, when it is awake anyway
+ * (its tick, and each time a call to Nextcloud comes back); the 15-minute check samples when it runs anyway.
  */
 @SuppressLint("StaticFieldLeak") // the only context kept is the application itself
 object PowerLog {
@@ -38,6 +38,8 @@ object PowerLog {
     private const val SAMPLE_MS = 60_000L
     private const val SAVE_MS = 5 * 60_000L
     private const val RECORD_MS = 3_600_000L
+    /** a record younger than this changes sides when the charger does, instead of ending */
+    private const val SETTLE_MS = 60_000L
 
     @Volatile var on = false
         private set
@@ -129,7 +131,7 @@ object PowerLog {
         }
     }
 
-    /** the guard service calls this from its 5-second tick */
+    /** the guard service calls this from its 5-second tick and whenever a call to Nextcloud comes back */
     fun tick(ctx: Context) {
         if (on && SystemClock.elapsedRealtime() - lastSample >= SAMPLE_MS) sample(ctx)
     }
@@ -177,6 +179,9 @@ object PowerLog {
             r[PowerField.END] = wall
             if (level != null) r[PowerField.LEVEL1] = level.toLong()
             r[PowerField.UAH1] = uah
+            // a charger that keeps cutting in and out (a loose cable, a wireless pad) would make a record every
+            // two seconds and push the real ones out of the log: a record that has only just begun is relabelled instead
+            if (r[PowerField.CHARGING] != plugged && r[PowerField.REAL] < SETTLE_MS) r[PowerField.CHARGING] = plugged
             if (r[PowerField.CHARGING] != plugged || r[PowerField.INSTANT] != instant || r[PowerField.REAL] >= RECORD_MS) {
                 finish(ctx, r)
                 r = null

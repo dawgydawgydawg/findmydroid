@@ -84,7 +84,9 @@ class DeviceApiController extends Controller {
 		if ($d === null) {
 			return $this->denied();
 		}
-		set_time_limit(90);
+		$wait = max(0, min(DeviceService::MAX_POLL_WAIT, $wait));
+		// waiting is sleep, which PHP normally doesn't count; where it does, leave room for the whole wait
+		set_time_limit($wait + 60);
 		return new JSONResponse($this->service->poll($d, $wait, $instant === 1));
 	}
 }

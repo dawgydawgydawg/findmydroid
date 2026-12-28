@@ -411,7 +411,9 @@ class MainActivity : Activity() {
             val on = !prefs.instant
             prefs.instant = on
             History.add(this, History.Kind.INFO, if (on) "Instant mode on: always connected" else "Battery saver on: checking in every 15 min")
-            if (on) GuardService.start(this) // when off, the service stops itself after its current wait
+            if (on) GuardService.start(this)
+            // its current call may wait for minutes: end it, so the service stops now (off) or reports the new mode (on)
+            GuardService.instance?.modeChanged()
             PowerLog.sample(this) // the battery log keeps the two modes in separate records
             main.postDelayed({ render() }, 500)
         }.apply { contentDescription = "Instant response, " + if (prefs.instant) "on" else "off" }

@@ -26,7 +26,8 @@ class HeartbeatWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
         val prefs = Prefs(ctx)
         if (!prefs.paired) return Result.success()
         if (prefs.instant || prefs.lostMode || GuardService.instance != null) {
-            if (GuardService.instance == null) GuardService.start(ctx)
+            // the phone may have slept since the last call: have the service check that its connection is alive
+            GuardService.instance?.checkConnection() ?: GuardService.start(ctx)
             return Result.success()
         }
         val api = Api.from(prefs) ?: return Result.success()

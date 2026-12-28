@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.7.0 – 2026-12-27
+
+The phone app uses far less battery in instant mode. Five days of the battery log from a Pixel 8 Pro
+showed where it went: the app never let the phone sleep (0 % of the time in deep sleep), and it asked
+Nextcloud again every 25 seconds, which keeps the mobile modem busy. With the screen off the whole
+phone drew about 70 mA on Wi-Fi and about 160 mA on mobile data.
+
+### Changed
+- Android: **the phone sleeps while it waits for Nextcloud.** The app no longer keeps the processor
+  awake all the time. A call to Nextcloud waits, the phone sleeps, and the answer wakes it, so a ring
+  still arrives within a second or two. The processor is kept awake only while there is work: sending
+  a call, a location fix, ringing, live sharing, lost mode.
+- Android and Nextcloud: **a waiting call is held much longer**, up to 280 seconds instead of 25
+  (the server's limit went from 30 to 300). The phone finds the longest wait that works by trying:
+  25, 50, 100, 170, 280 seconds, one step up after three good calls. If a reverse proxy or a mobile
+  network cuts a held connection, the phone goes back one step and stays under that wait for half a
+  day. With an older server the phone stays at 30 seconds.
+- Android: an alarm stands behind every waiting call. If no answer has come 30 seconds after it was
+  due, the phone is woken, cuts the call off and starts a new one. If answers come late even with the
+  shortest wait, sleeping does not work on that phone or network: the app then keeps the phone awake
+  for a while (2 hours, longer each time it happens again), as every earlier version always did, and
+  says so in the connection history.
+- Android: when the network changes (Wi-Fi to mobile data or back) the connection is rebuilt at once
+  instead of after a time-out.
+- Android: with no connection, tries are spaced out up to 5 minutes (was 1 minute), since each one
+  now wakes the phone; a network coming back still reconnects at once. A report that could not be
+  sent is tried again after 5 seconds, then less and less often (up to 2 minutes), not every 5 seconds.
+- Android: switching *Instant response* off or on takes effect at once, not when the current call ends.
+- Nextcloud: a phone stays shown as *Online* all through a long wait.
+
+### Fixed
+- **A command no longer gets lost when its answer does not reach the phone.** The server used to
+  count a command as delivered the moment it sent it, also into a connection that had died unnoticed.
+  It now hands a command over again after 30 seconds until the phone has answered it; the phone runs
+  each command once, however often it receives it. *Stop ringing* also cancels a ring the phone was
+  given but has not answered.
+- Nextcloud: a waiting call that the same phone replaced with a newer one no longer takes waiting
+  commands with it.
+- Android: a call that was still waiting when the service stopped could take a command with it.
+- Android, battery log: a charger that cuts in and out every few seconds (a wireless pad, a loose
+  cable) made a record every two seconds and pushed the real ones out of the log. A record that has
+  only just begun is now relabelled instead.
+
+### Added
+- Android, battery log: a *Waiting* line (how long a call is held on average, how many answers came
+  late, how many calls broke off) and the columns `poll_wait_s`, `poll_late`, `poll_cut`.
+
+### For admins
+- To let phones use the longest wait, the reverse proxy in front of Nextcloud must not cut a request
+  to `…/apps/findmydroid/device/poll` before about 300 seconds (nginx: `proxy_read_timeout`,
+  `fastcgi_read_timeout`; Apache: `ProxyTimeout`). Nothing breaks with a shorter limit: phones settle
+  on the wait below it (50 seconds under the common 60-second default).
+- A waiting phone holds one PHP worker, as before: phones used to ask again at once every 25 seconds.
+
 ## 1.6.0 – 2026-12-19
 
 A battery log in the Android app, to find out what costs power. The Nextcloud app itself is unchanged.

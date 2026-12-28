@@ -13,6 +13,9 @@ class Api(private val base: String, val token: String) {
 
     class AuthException : IOException("Nextcloud no longer knows this phone. Pair it again.")
 
+    /** the server (or a proxy in front of it) answered, but not with success */
+    class StatusException(val code: Int, message: String) : IOException(message)
+
     /**
      * Says hello and asks for a fresh token (servers from 1.3.0 send one as "token"; the current one keeps
      * working until the fresh one is first used). Older servers ignore the request.
@@ -23,15 +26,26 @@ class Api(private val base: String, val token: String) {
 
     /** waits on the server up to [wait] seconds for something to do */
     fun poll(wait: Int, instant: Boolean): JSONObject =
-        call("GET", "poll?wait=$wait&instant=${if (instant) 1 else 0}", null, (wait + 20) * 1000)
+        call("GET", "poll?wait=$wait&instant=${if (instant) 1 else 0}", null, (wait + 20) * 1000, held = true)
 
-    private fun call(method: String, path: String, body: JSONObject?, readTimeout: Int, rotate: Boolean = false): JSONObject {
+    /** the waiting call in flight, if any */
+    @Volatile private var waiting: HttpURLConnection? = null
+
+    /** cuts off the waiting call (it fails with an IOException in its own thread). Not for the main thread. */
+    fun abort() {
+        waiting?.let { runCatching { it.disconnect() } }
+    }
+
+    private fun call(
+        method: String, path: String, body: JSONObject?, readTimeout: Int, rotate: Boolean = false, held: Boolean = false,
+    ): JSONObject {
         val url = URL(base.trimEnd('/') + "/" + path)
         if (url.protocol != "https") throw IOException("Only https servers are allowed")
         val c = url.openConnection() as HttpURLConnection
         val began = SystemClock.elapsedRealtime()
         var ok = false
         try {
+            if (held) waiting = c
             c.requestMethod = method
             c.connectTimeout = 15_000
             c.readTimeout = readTimeout
@@ -54,10 +68,11 @@ class Api(private val base: String, val token: String) {
                 val raw = runCatching { c.errorStream?.let { readLimited(it, 16 * 1024) } }.getOrNull()
                 // Nextcloud answers {"message": "..."}; show just that, or the start of a plain-text answer
                 val msg = raw?.let { runCatching { JSONObject(it).optString("message") }.getOrNull() ?: it.take(120) }
-                throw IOException("Server said HTTP $code" + (msg?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""))
+                throw StatusException(code, "Server said HTTP $code" + (msg?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""))
             }
             return JSONObject(readLimited(c.inputStream, MAX_RESPONSE)).also { ok = true }
         } finally {
+            if (held) waiting = null
             PowerLog.request(path, SystemClock.elapsedRealtime() - began, ok)
             c.disconnect()
         }

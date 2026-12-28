@@ -23,6 +23,15 @@ class DeviceMapper extends QBMapper {
 		return $this->findEntity($qb);
 	}
 
+	/** notes that the phone is still in contact, without touching anything else a parallel request may be changing */
+	public function touch(int $id, int $time): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('last_contact', $qb->createNamedParameter($time, IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
+
 	/** @return Device[] */
 	public function findByOwner(string $uid): array {
 		$qb = $this->db->getQueryBuilder();

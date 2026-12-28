@@ -20,8 +20,8 @@ android {
         applicationId = "io.github.dawgydawgydawg.findmydroid"
         minSdk = 31
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.6.0"
+        versionCode = 12
+        versionName = "1.7.0"
     }
 
     // F-Droid removes the signingConfigs block and the signingConfig line below and signs the APK itself

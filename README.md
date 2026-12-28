@@ -54,10 +54,17 @@ that same signed APK. The GitHub and F-Droid builds are interchangeable and upda
 * **Pairing.** *Add phone* in Nextcloud makes a device with a random 40-character token (only its
   SHA-256 is stored). The token goes to the phone once, in a `findmydroid://pair?api=…&token=…` link
   (QR code). The phone has no Nextcloud login. The token can only report location and fetch commands.
-* **Reaching the phone.** The phone keeps a long-poll open (`GET /device/poll?wait=25`). A click on
+* **Reaching the phone.** The phone keeps a long-poll open (`GET /device/poll?wait=…`). A click on
   *Ring* sets a key in the shared cache (Redis/Valkey). The waiting request sees it within about 0.3 s and
   answers with the command (measured: 0.8 s from click to phone). Without a shared cache it falls
   back to checking the database every 2 s.
+* **Sleeping in between** (since 1.7.0). The phone sleeps while a call waits, and the answer wakes
+  it. A call is held as long as the network in between allows: the phone starts at 25 s and works up
+  to 280 s, and goes back a step when a held connection is cut (a reverse proxy that gives up after
+  60 s keeps phones at 50 s; raise its read time-out to 300 s for `…/device/poll` to get the most out
+  of it). An alarm wakes the phone if an answer is 30 s overdue (to the second when the app's battery use
+  is set to *Unrestricted*, roughly otherwise). A command the phone has not answered
+  is handed over again after 30 s, and the phone runs each command once.
 * **Battery saver** (switch in the phone app): no open connection, a check-in every 15 min
   (WorkManager). A ring can then take up to 15 min.
 * **Heartbeat.** The phone sends a location every 15 min. *Locate live* makes it send every ~5 s

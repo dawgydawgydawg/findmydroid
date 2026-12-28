@@ -1,5 +1,7 @@
 package io.github.dawgydawgydawg.findmydroid
 
+import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -10,8 +12,11 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -20,8 +25,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Keeps a connection open to Nextcloud (long-poll) and carries out what it asks:
@@ -29,6 +37,11 @@ import java.util.concurrent.TimeUnit
  *
  * Runs all the time in "instant" mode; in battery-saver mode only while something is going on
  * (the 15-minute HeartbeatWorker checks in otherwise).
+ *
+ * The phone sleeps while a call to Nextcloud waits: the answer wakes it. The processor is kept awake only
+ * while there is work (a call being sent, a location fix, ringing, live sharing, lost mode); see [syncAwake].
+ * How long a call may wait is worked out by [PollPace]. An alarm ([WatchdogReceiver]) stands behind every
+ * waiting call, because a sleeping phone can't tell by itself that an answer is overdue.
  */
 class GuardService : Service() {
 
@@ -50,6 +63,15 @@ class GuardService : Service() {
         const val HEARTBEAT_MS = 15 * 60_000L
         const val TRACK_INTERVAL_MS = 5_000L
         const val LOST_INTERVAL_MS = 20_000L
+        /** awake this long around each call, enough to send it; then the phone may sleep until the answer */
+        const val PULSE_MS = 4_000L
+        /** how long after a waiting call was due the alarm goes off */
+        const val WATCHDOG_SLACK_S = 30
+        /** with no connection, tries are spaced out up to this far (each one wakes the phone) */
+        const val MAX_BACKOFF_MS = 300_000L
+
+        /** outlives a restart of the service: what was learnt about the network still holds */
+        private val pace = PollPace()
 
         @Volatile var instance: GuardService? = null
             private set
@@ -77,8 +99,39 @@ class GuardService : Service() {
     private val worker = Executors.newSingleThreadScheduledExecutor()
     private var pollThread: Thread? = null
     @Volatile private var running = true
-    private var wakeLock: PowerManager.WakeLock? = null
     private var powerReceiver: BroadcastReceiver? = null
+
+    // staying awake
+    /** held while there is a reason to keep the processor running, see [syncAwake] */
+    private var holdLock: PowerManager.WakeLock? = null
+    /** held for a few seconds at a time, see [pulse] */
+    private var pulseLock: PowerManager.WakeLock? = null
+    private val awakeMonitor = Any()
+    private var pulseUntil = 0L
+    /** pieces of work under way that need the processor */
+    private val busy = AtomicInteger(0)
+
+    // the waiting call
+    /** elapsedRealtime at which the waiting call in flight began, 0 while there is none */
+    @Volatile private var pollBegan = 0L
+    @Volatile private var pollWait = 0
+    @Volatile private var pollApi: Api? = null
+    /** set when the call in flight was cut off from here because no answer came */
+    @Volatile private var cutOff = false
+    /** set when it was cut off only to start again at once (the response mode was switched): no fault at all */
+    @Volatile private var cutOnPurpose = false
+    private val kickSignal = Semaphore(0)
+    private val netGeneration = AtomicInteger(0)
+    @Volatile private var activeNet: Network? = null
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private val watchdogIntent: PendingIntent by lazy {
+        PendingIntent.getBroadcast(
+            this, 3, Intent(this, WatchdogReceiver::class.java).setAction(WatchdogReceiver.ACTION),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+    /** answers to the last commands, by id: a command handed over twice is answered again, not run again */
+    private val answered = LinkedHashMap<Long, JSONObject>()
 
     // state
     @Volatile var ringingUntil = 0L; private set
@@ -96,6 +149,9 @@ class GuardService : Service() {
     private val results = ConcurrentLinkedQueue<JSONObject>()
     @Volatile private var lastSent = 0L
     @Volatile private var stateDirty = false
+    /** elapsedRealtime before which a failed report is not tried again by itself */
+    @Volatile private var flushRetryAt = 0L
+    private var flushBackoff = 5_000L
 
     /** true after the last call to Nextcloud worked, false after one failed, null before the first */
     @Volatile var online: Boolean? = null; private set
@@ -111,15 +167,157 @@ class GuardService : Service() {
         prefs = Prefs(this)
         siren = Siren(this)
         goForeground()
-        wakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FindMyDroid:guard").apply {
-                setReferenceCounted(false)
-                acquire()
+        val pm = getSystemService(PowerManager::class.java)
+        holdLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FindMyDroid:guard").apply { setReferenceCounted(false) }
+        pulseLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FindMyDroid:call").apply { setReferenceCounted(false) }
+        pulse(PULSE_MS)
+        runCatching {
+            JSONArray(prefs.doneCommands).let { a ->
+                for (i in 0 until a.length()) a.optJSONObject(i)?.let { answered[it.optLong("id")] = it }
             }
+        }
+        watchNetwork()
         worker.scheduleWithFixedDelay({ tick() }, 5, 5, TimeUnit.SECONDS)
         PowerLog.add(PowerField.STARTS)
         syncPowerLog()
         if (prefs.lostMode) applyLost(true, prefs.lostMessage)
+        syncAwake()
+    }
+
+    // ------------------------------------------------------ staying awake
+
+    /**
+     * Keeps the processor awake exactly as long as something needs it: work under way, ringing, live sharing,
+     * lost mode, or because sleeping between calls went wrong on this phone ([PollPace.stayAwake]).
+     * Otherwise the phone is free to sleep, and an answer from Nextcloud wakes it.
+     */
+    @SuppressLint("WakelockTimeout", "Wakelock") // held for as long as the reason lasts, released when it ends or the service stops
+    private fun syncAwake() {
+        val want = running && (busy.get() > 0 || siren.playing || trackingUntil != 0L || prefs.lostMode || pace.stayAwake)
+        synchronized(awakeMonitor) {
+            val lock = holdLock ?: return
+            if (want == lock.isHeld) return
+            runCatching { if (want) lock.acquire() else lock.release() }
+            PowerLog.state(PowerLog.S.WAKELOCK, lock.isHeld)
+        }
+    }
+
+    /** keeps the processor awake for the next [ms]: long enough to send a call or to act on an answer */
+    private fun pulse(ms: Long) {
+        synchronized(awakeMonitor) {
+            val lock = pulseLock ?: return
+            val now = SystemClock.elapsedRealtime()
+            if (now + ms <= pulseUntil) return
+            if (holdLock?.isHeld != true) PowerLog.add(PowerField.WAKELOCK, now + ms - maxOf(now, pulseUntil))
+            pulseUntil = now + ms
+            runCatching { lock.acquire(ms) }
+        }
+    }
+
+    /** runs [block] here with the processor kept awake until it is done */
+    private inline fun <T> awake(block: () -> T): T {
+        busy.incrementAndGet()
+        syncAwake()
+        try {
+            return block()
+        } finally {
+            busy.decrementAndGet()
+            syncAwake()
+        }
+    }
+
+    /** hands [task] to the worker thread; the processor is kept awake from now until the task is done */
+    private fun work(task: () -> Unit) {
+        busy.incrementAndGet()
+        syncAwake()
+        val run = Runnable {
+            try {
+                task()
+            } catch (e: Exception) {
+                Log.w(TAG, "work: $e")
+            } finally {
+                busy.decrementAndGet()
+                syncAwake()
+            }
+        }
+        try {
+            worker.execute(run)
+        } catch (e: RejectedExecutionException) {
+            busy.decrementAndGet()
+            syncAwake()
+        }
+    }
+
+    // ------------------------------------------- network changes, watchdog
+
+    /** on another network the waiting call waits in vain: start again on the new one, at once */
+    private fun watchNetwork() {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        activeNet = runCatching { cm.activeNetwork }.getOrNull()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (network == activeNet) return
+                activeNet = network
+                netGeneration.incrementAndGet()
+                pace.networkChanged()
+                pulse(10_000)
+                if (pollBegan != 0L) cutPoll()
+                kickSignal.release()
+            }
+
+            override fun onLost(network: Network) {
+                if (network != activeNet) return
+                activeNet = null
+                netGeneration.incrementAndGet()
+            }
+        }
+        if (runCatching { cm.registerDefaultNetworkCallback(cb) }.isSuccess) netCallback = cb
+    }
+
+    /** cuts off the waiting call; its thread goes on from there. Closing a connection is not for the main thread. */
+    private fun cutPoll(onPurpose: Boolean = false) {
+        val api = pollApi ?: return
+        if (onPurpose) cutOnPurpose = true else cutOff = true
+        Thread({ api.abort() }, "fmp-cut").start()
+    }
+
+    /**
+     * The response mode was switched in the app. A call may wait for minutes, so it is ended here:
+     * the service then stops at once (battery saver) or tells Nextcloud the new mode with its next call.
+     */
+    fun modeChanged() {
+        pulse(PULSE_MS)
+        if (pollBegan != 0L) cutPoll(onPurpose = true)
+        kickSignal.release()
+    }
+
+    /**
+     * Called when the phone was woken to look after the connection (the alarm behind a waiting call, the
+     * 15-minute check): a call that should have been answered by now is cut off, a pause between tries is ended.
+     */
+    fun checkConnection() {
+        pulse(10_000)
+        val began = pollBegan
+        if (began != 0L && SystemClock.elapsedRealtime() - began > (pollWait + WATCHDOG_SLACK_S - 5) * 1000L) {
+            Log.i(TAG, "no answer to a call that asked for $pollWait s: starting again")
+            cutPoll()
+        }
+        kickSignal.release()
+        ensurePolling()
+    }
+
+    /** sets the alarm that wakes the phone if nothing has happened [afterMs] from now; each call moves it on */
+    @SuppressLint("MissingPermission") // exact only where canScheduleExactAlarms() says so; a refusal falls back to inexact
+    private fun armWatchdog(afterMs: Long) {
+        val am = getSystemService(AlarmManager::class.java)
+        val at = SystemClock.elapsedRealtime() + afterMs
+        try {
+            // exact where Android lets this app (battery use "Unrestricted" is enough), otherwise roughly then
+            if (am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, watchdogIntent)
+            else am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, watchdogIntent)
+        } catch (e: SecurityException) {
+            runCatching { am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, watchdogIntent) }
+        }
     }
 
     /**
@@ -162,7 +360,7 @@ class GuardService : Service() {
         PowerLog.state(PowerLog.S.SCREEN, pm.isInteractive)
         PowerLog.state(PowerLog.S.DOZE, pm.isDeviceIdleMode)
         PowerLog.state(PowerLog.S.SERVICE, true)
-        PowerLog.state(PowerLog.S.WAKELOCK, wakeLock?.isHeld == true)
+        PowerLog.state(PowerLog.S.WAKELOCK, holdLock?.isHeld == true)
         PowerLog.state(PowerLog.S.UPDATES, stopUpdates != null)
         PowerLog.state(PowerLog.S.RING, siren.playing)
     }
@@ -172,7 +370,7 @@ class GuardService : Service() {
         when (intent?.action) {
             ACTION_STOP_RING -> stopRing("stopped on the phone")
             ACTION_TEST_RING -> startRing(5, null, null)
-            ACTION_LOCATE_NOW -> worker.execute { sendLocationNow(fresh = true) }
+            ACTION_LOCATE_NOW -> work { sendLocationNow(fresh = true) }
             ACTION_APPLY_STATE -> intent.getStringExtra(EXTRA_STATE)?.let { s ->
                 runCatching { applyState(JSONObject(s)) }
             }
@@ -189,10 +387,17 @@ class GuardService : Service() {
         running = false
         instance = null
         pollThread?.interrupt()
+        pollApi?.let { api -> Thread({ api.abort() }, "fmp-cut").start() } // an interrupt doesn't end a call that waits
         siren.stop()
         stopUpdates?.invoke()
         worker.shutdownNow()
-        runCatching { wakeLock?.release() }
+        netCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) } }
+        netCallback = null
+        runCatching { getSystemService(AlarmManager::class.java).cancel(watchdogIntent) }
+        synchronized(awakeMonitor) {
+            runCatching { holdLock?.takeIf { it.isHeld }?.release() }
+            runCatching { pulseLock?.takeIf { it.isHeld }?.release() }
+        }
         powerReceiver?.let { runCatching { unregisterReceiver(it) } }
         powerReceiver = null
         PowerLog.S.entries.forEach { PowerLog.state(it, false) }
@@ -220,15 +425,26 @@ class GuardService : Service() {
                 return
             }
             val api = Api.from(prefs) ?: return
+            // awake long enough to send the next call; after that the phone may sleep until the answer wakes it
+            pulse(PULSE_MS)
+            kickSignal.drainPermits()
+            syncAwake()
+            PowerLog.tick(this)
+            var held = false
+            var wait = 0
+            var began = 0L
+            var net = 0
             try {
                 if (!rotated) {
                     // every time the connection opens, swap the token for a fresh one (servers from 1.3.0)
-                    val answer = api.hello(
-                        JSONObject()
-                            .put("model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
-                            .put("appVersion", BuildConfig.VERSION_NAME)
-                            .put("instant", prefs.instant)
-                    )
+                    val answer = awake {
+                        api.hello(
+                            JSONObject()
+                                .put("model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+                                .put("appVersion", BuildConfig.VERSION_NAME)
+                                .put("instant", prefs.instant)
+                        )
+                    }
                     Api.freshToken(answer, api.token)?.let { prefs.token = it }
                     rotated = true
                     prefs.lastContact = System.currentTimeMillis()
@@ -238,10 +454,34 @@ class GuardService : Service() {
                 }
                 if (System.currentTimeMillis() - prefs.lastLocationSent > HEARTBEAT_MS) {
                     prefs.lastLocationSent = System.currentTimeMillis() // don't queue it twice
-                    worker.execute { sendLocationNow(fresh = true) }
+                    work { sendLocationNow(fresh = true) }
+                } else if (unsent() && SystemClock.elapsedRealtime() >= flushRetryAt) {
+                    work { flush() } // the 5-second tick stands still while the phone sleeps
                 }
                 // a quick first call after starting or after an error, so the app shows "Connected" right away
-                val state = api.poll(if (online == true) 25 else 0, prefs.instant)
+                wait = if (online == true) pace.waitSeconds else 0
+                net = netGeneration.get()
+                began = SystemClock.elapsedRealtime()
+                cutOff = false
+                cutOnPurpose = false
+                pollApi = api
+                pollWait = wait
+                pollBegan = began
+                armWatchdog((wait + WATCHDOG_SLACK_S) * 1000L)
+                held = true
+                val state = try {
+                    api.poll(wait, prefs.instant)
+                } finally {
+                    pollBegan = 0
+                }
+                if (!running) return // stopped while the call waited: what it brought stays with Nextcloud, which hands it over again
+                pulse(PULSE_MS)
+                if (wait > 0) {
+                    PowerLog.add(PowerField.POLL_WAIT, wait.toLong())
+                    val took = SystemClock.elapsedRealtime() - began
+                    if (took > wait * 1000L + PollPace.LATE_MS) PowerLog.add(PowerField.LATE)
+                    paceChanged(pace.answered(took))
+                }
                 prefs.lastContact = System.currentTimeMillis()
                 prefs.lastError = null
                 connectionWorked()
@@ -255,14 +495,79 @@ class GuardService : Service() {
                 return
             } catch (e: Exception) {
                 if (!running) return // the service is stopping (unpaired, or instant mode off): the cut-off call is not a failed connection
+                pulse(PULSE_MS)
+                if (held && cutOnPurpose) continue // ended from here to start again at once: nothing went wrong
+                if (held) {
+                    val took = SystemClock.elapsedRealtime() - began
+                    // the network changed under the call: nothing is wrong, go again on the new one
+                    // (the news of it can come a moment after the call dies; worth waiting for when the call had been held)
+                    if (e !is Api.StatusException &&
+                        (netGeneration.get() != net || (took >= PollPace.HELD_MS && networkChangedSince(net)))
+                    ) continue
+                    if (wait > 0) {
+                        PowerLog.add(PowerField.POLL_WAIT, wait.toLong())
+                        if (took >= PollPace.HELD_MS) PowerLog.add(PowerField.CUT)
+                        val change = pace.broke(took)
+                        paceChanged(change)
+                        // the wait was too long for what is between here and Nextcloud: a shorter one is next, no error
+                        if (change == PollPace.Change.SHORTER || change == PollPace.Change.STAY_AWAKE) continue
+                    }
+                    if (cutOff && activeNet != null && backoff <= 2_000L) {
+                        backoff = 4_000L
+                        continue // cut off because no answer came: try once more before calling it a failure
+                    }
+                }
                 connectionFailed(e)
                 nextTryAt = System.currentTimeMillis() + backoff
                 onChange?.invoke()
-                try { Thread.sleep(backoff) } catch (ie: InterruptedException) { return } finally { nextTryAt = 0 }
-                backoff = (backoff * 2).coerceAtMost(60_000L)
+                // the pause runs on a clock that stops while the phone sleeps, so an alarm ends it on time.
+                // With no network at all there is nothing to try: the phone is told when one is back.
+                if (activeNet != null) armWatchdog(backoff + 1_000L)
+                try {
+                    kickSignal.tryAcquire(backoff, TimeUnit.MILLISECONDS)
+                } catch (ie: InterruptedException) {
+                    return
+                } finally {
+                    nextTryAt = 0
+                }
+                backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
             }
         }
     }
+
+    /**
+     * True if the phone moved to another network since [generation]. A connection dies a moment before Android
+     * says that the network is gone, and the next one takes a moment more to come up, so this waits up to 3 s.
+     */
+    private fun networkChangedSince(generation: Int): Boolean {
+        pulse(PULSE_MS + 3_000)
+        val until = SystemClock.elapsedRealtime() + 3_000
+        while (running && SystemClock.elapsedRealtime() < until) {
+            if (netGeneration.get() != generation && activeNet != null) return true
+            try {
+                Thread.sleep(250)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+        }
+        return netGeneration.get() != generation
+    }
+
+    private fun paceChanged(change: PollPace.Change) {
+        when (change) {
+            PollPace.Change.NONE -> return
+            PollPace.Change.LONGER, PollPace.Change.SHORTER -> Log.i(TAG, "calls now wait ${pace.waitSeconds} s")
+            PollPace.Change.STAY_AWAKE -> {
+                Log.i(TAG, "sleeping between calls is not working: staying awake for a while")
+                History.add(this, History.Kind.WARN, "Calls to ${prefs.serverName} went unanswered or were answered late while the phone slept. Staying awake for now (uses more battery).")
+            }
+        }
+        syncAwake()
+    }
+
+    /** something is waiting to be sent to Nextcloud */
+    private fun unsent() = stateDirty || results.isNotEmpty() || (fixes.isNotEmpty() && updatesInterval == 0L)
 
     private fun connectionWorked() {
         if (online == true) return
@@ -287,6 +592,7 @@ class GuardService : Service() {
         prefs.lastError = msg
         siren.stop()
         PowerLog.state(PowerLog.S.RING, false)
+        synchronized(answered) { answered.clear() }
         prefs.unpair()
         notifyInfo("Find My Droid is no longer paired", "Open the app and pair again from Nextcloud.")
         onChange?.invoke()
@@ -314,6 +620,14 @@ class GuardService : Service() {
         for (i in 0 until cmds.length()) {
             val c = cmds.optJSONObject(i) ?: continue
             val id = c.optLong("id")
+            val before = synchronized(answered) { answered[id] }
+            if (id != 0L && before != null) {
+                // handed over a second time because the first answer got lost: answer again, don't run it again
+                results.add(before)
+                stateDirty = true
+                work { flush() }
+                continue
+            }
             try {
                 when (c.optString("type")) {
                     // the phone checks limits itself too, whatever the server sends
@@ -341,9 +655,15 @@ class GuardService : Service() {
 
     private fun result(id: Long?, ok: Boolean, msg: String) {
         if (id == null || id == 0L) return
-        results.add(JSONObject().put("id", id).put("status", if (ok) "done" else "failed").put("message", msg))
+        val r = JSONObject().put("id", id).put("status", if (ok) "done" else "failed").put("message", msg)
+        synchronized(answered) {
+            answered[id] = r
+            while (answered.size > 30) answered.remove(answered.keys.first())
+            prefs.doneCommands = JSONArray(answered.values.toList()).toString()
+        }
+        results.add(r)
         stateDirty = true
-        worker.execute { runCatching { flush() } }
+        work { flush() }
     }
 
     private fun startRing(seconds: Int, message: String?, id: Long?) {
@@ -356,11 +676,12 @@ class GuardService : Service() {
         PowerLog.state(PowerLog.S.RING, true)
         ringStopTask?.cancel(false)
         ringStopTask = worker.schedule({ stopRing("rang for ${duration(secs)}, nobody stopped it") }, secs.toLong(), TimeUnit.SECONDS)
+        syncAwake()
         showAlert(message)
         goForeground()
         result(id, true, "Ringing at full volume")
         stateDirty = true
-        worker.execute { sendLocationNow(fresh = false) }
+        work { sendLocationNow(fresh = false) }
     }
 
     fun stopRing(reason: String) {
@@ -376,17 +697,19 @@ class GuardService : Service() {
             Log.i(TAG, reason)
             History.add(this, History.Kind.INFO, "Ringing ended: $reason")
             stateDirty = true
-            worker.execute { runCatching { flush() } }
+            work { flush() }
         }
+        syncAwake()
         onChange?.invoke()
     }
 
     private fun startTracking(seconds: Int) {
         History.add(this, History.Kind.ACTION, "Sharing live location for ${duration(seconds)}")
         trackingUntil = System.currentTimeMillis() + seconds * 1000L
+        syncAwake()
         updateLocationUpdates()
         goForeground()
-        worker.execute { sendLocationNow(fresh = false) }
+        work { sendLocationNow(fresh = false) }
     }
 
     private fun stopTracking(why: String) {
@@ -395,6 +718,7 @@ class GuardService : Service() {
         stateDirty = true
         updateLocationUpdates()
         goForeground()
+        syncAwake()
     }
 
     private fun applyLost(on: Boolean, message: String) {
@@ -404,6 +728,7 @@ class GuardService : Service() {
         }
         prefs.lostMode = on
         prefs.lostMessage = message
+        syncAwake()
         updateLocationUpdates()
         if (on) showAlert(null) else if (!ringing) NotificationManagerCompat.from(this).cancel(ALERT_NOTIF_ID)
         goForeground()
@@ -434,14 +759,18 @@ class GuardService : Service() {
         PowerLog.state(PowerLog.S.UPDATES, stopUpdates != null)
     }
 
-    /** every 5 s: end tracking when due, send queued fixes at the current pace */
+    /**
+     * Every 5 s while the phone is awake (the clock behind it stands still while the phone sleeps):
+     * end tracking when due, send queued fixes at the current pace, try again what could not be sent.
+     */
     private fun tick() {
         try {
             PowerLog.tick(this)
             if (trackingUntil != 0L && !tracking) stopTracking("Live location sharing ended")
-            val pace = updatesInterval.takeIf { it > 0 } ?: Long.MAX_VALUE
-            val due = fixes.isNotEmpty() && System.currentTimeMillis() - lastSent >= pace - 500
-            if (due || stateDirty || results.isNotEmpty()) flush()
+            syncAwake() // also ends a spell of staying awake when its time is up
+            val every = updatesInterval.takeIf { it > 0 } ?: Long.MAX_VALUE
+            val due = fixes.isNotEmpty() && System.currentTimeMillis() - lastSent >= every - 500
+            if ((due || stateDirty || results.isNotEmpty()) && SystemClock.elapsedRealtime() >= flushRetryAt) awake { flush() }
         } catch (e: Exception) {
             Log.w(TAG, "tick: $e")
         }
@@ -490,6 +819,8 @@ class GuardService : Service() {
             lastSent = System.currentTimeMillis()
             prefs.lastContact = lastSent
             if (locs.length() > 0) prefs.lastLocationSent = lastSent
+            flushRetryAt = 0
+            flushBackoff = 5_000L
             connectionWorked()
             applyState(answer)
             true
@@ -504,10 +835,12 @@ class GuardService : Service() {
             }
             false
         } catch (e: Exception) {
-            // keep them for the next try
+            // keep them for the next try, a little later each time: a phone without a connection should rest
             sentFixes.forEach { fixes.add(it) }
             sentResults.forEach { results.add(it) }
             stateDirty = true
+            flushRetryAt = SystemClock.elapsedRealtime() + flushBackoff
+            flushBackoff = (flushBackoff * 2).coerceAtMost(120_000L)
             connectionFailed(e)
             false
         }

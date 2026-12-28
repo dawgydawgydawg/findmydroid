@@ -36,6 +36,11 @@ enum class PowerField(val col: String) {
     RING_MS("ring_ms"),
     /** runs of the 15-minute background check, and starts of the guard service */
     WORKER("worker_runs"), STARTS("service_starts"),
+    /**
+     * The waiting calls again (from 1.7.0): the seconds they asked Nextcloud to wait, added up; how many were
+     * answered late (the phone did not wake for the answer in time); how many broke off while they were held.
+     */
+    POLL_WAIT("poll_wait_s"), LATE("poll_late"), CUT("poll_cut"),
 }
 
 /** One stretch of the battery log: about an hour, all of it either on battery or on the charger. */
@@ -88,6 +93,10 @@ class PowerSummary(records: List<PowerRecord>) {
     var fixMs = 0L; private set
     var cpuMs = 0L; private set
     var wakelockMs = 0L; private set
+    var polls = 0L; private set
+    var pollMs = 0L; private set
+    var late = 0L; private set
+    var cut = 0L; private set
     var since = 0L; private set
 
     init {
@@ -117,6 +126,10 @@ class PowerSummary(records: List<PowerRecord>) {
             fixMs += r[PowerField.FIX_MS]
             cpuMs += r[PowerField.CPU]
             wakelockMs += r[PowerField.WAKELOCK]
+            polls += r[PowerField.POLLS]
+            pollMs += r[PowerField.POLL_MS]
+            late += r[PowerField.LATE]
+            cut += r[PowerField.CUT]
         }
     }
 
@@ -147,6 +160,9 @@ class PowerSummary(records: List<PowerRecord>) {
             "Requests" to if (totalMs <= 0) "–" else num(perHour(requests)) + " per hour · $data per hour" +
                 (if (fails > 0) " · $fails failed" else ""),
             "Mobile data" to if (onWifi + onCell > 0) share(onCell, onWifi + onCell) + " of the requests" else "–",
+            // how long Nextcloud holds a call before the phone has to ask again; late and broken ones are the cost of long waits
+            "Waiting" to if (polls <= 0 || pollMs <= 0) "–" else "${num(pollMs / 1000.0 / polls)} s per call" +
+                (if (late > 0) " · $late answered late" else "") + (if (cut > 0) " · $cut broke off" else ""),
             "Location" to if (fixes <= 0) "No fixes asked for" else
                 num(perHour(fixes), 1) + " fixes per hour · ${num(fixMs / 1000.0 / fixes)} s each",
             "App CPU" to if (totalMs <= 0) "–" else num(perHour(cpuMs) / 1000.0) + " s per hour",

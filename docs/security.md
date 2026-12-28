@@ -94,7 +94,11 @@ a narrower token:
 - **Location reports** are capped per phone per hour, and fixes older than the history window are
   dropped. A stolen token can't fill the database.
 - **One long-poll per phone.** A new one ends the previous one, so a stolen token can't tie up all of
-  the server's PHP workers.
+  the server's PHP workers. Since 1.7.0 a long-poll may wait up to 300 seconds (was 30); a phone held
+  one worker before as well, because it asked again at once.
+- **Commands are handed over until answered, and run once** (since 1.7.0). A command the phone has
+  not answered is sent again after 30 seconds, for up to an hour. The phone keeps the answers to its
+  last 30 commands and answers a repeat without running it again, so a repeat can't make it ring twice.
 
 ### Location data
 - **History is pruned hourly.** It is kept for `history_days` (default 7). Since 1.3.0, `history_days`

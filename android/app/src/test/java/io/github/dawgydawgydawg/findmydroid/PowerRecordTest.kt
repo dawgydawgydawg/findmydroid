@@ -93,6 +93,30 @@ class PowerRecordTest {
         assertEquals("4.0 fixes per hour · 12 s each", facts["Location"])
         assertEquals("20 s per hour", facts["App CPU"])
         assertEquals("100 % of the time", facts["Wake lock"])
+        assertEquals("–", facts["Waiting"]) // no time spent waiting was recorded
+    }
+
+    @Test
+    fun theSummaryShowsHowLongCallsWaitedAndWhatWentWrong() {
+        val calm = record(t0) { this[PowerField.POLLS] = 13; this[PowerField.POLL_MS] = 13 * 270_000L }
+        assertEquals("270 s per call", PowerSummary(listOf(calm)).facts().toMap()["Waiting"])
+        val rough = record(t0) {
+            this[PowerField.POLLS] = 60; this[PowerField.POLL_MS] = 60 * 50_000L
+            this[PowerField.LATE] = 2; this[PowerField.CUT] = 1
+        }
+        assertEquals("50 s per call · 2 answered late · 1 broke off", PowerSummary(listOf(rough)).facts().toMap()["Waiting"])
+    }
+
+    @Test
+    fun aLogFromBeforeTheNewColumnsStillReads() {
+        // 1.6.0 wrote no poll_wait_s, poll_late, poll_cut
+        val old = PowerRecord.HEADER.split('\t').dropLast(3)
+        val line = old.joinToString("\t") { if (it == "polls") "144" else "5" }
+        val back = PowerRecord.parse(old.joinToString("\t"), line)
+        assertNotNull(back)
+        assertEquals(144, back!![PowerField.POLLS])
+        assertEquals(0, back[PowerField.LATE])
+        assertEquals(PowerRecord.HEADER.split('\t').size, back.line().split('\t').size)
     }
 
     @Test

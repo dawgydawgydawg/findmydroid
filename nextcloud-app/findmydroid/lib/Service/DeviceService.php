@@ -35,6 +35,10 @@ class DeviceService {
 	public const MAX_TRACK_SECONDS = 3600;
 	/** a phone with an always-on connection polls at least this often */
 	public const INSTANT_STALE_AFTER = 120;
+	/** longest a phone may ask a long-poll to wait; phones work their way up to what the network in between allows */
+	public const MAX_POLL_WAIT = 300;
+	/** a command handed to the phone that it has not answered is handed over again after this long */
+	public const REDELIVER_AFTER = 30;
 	/** a pairing code that no phone has used within this time stops working */
 	public const PAIRING_TTL = 3600;
 	/** most location fixes stored per phone per hour (live tracking sends far fewer) */
@@ -358,11 +362,17 @@ class DeviceService {
 		return $c;
 	}
 
+	/** also covers commands handed over but never answered: they must not be handed over again after a stop */
 	private function expirePendingOfType(Device $d, string $type): void {
-		foreach ($this->commands->findPending($d->getId()) as $c) {
+		$now = $this->time->getTime();
+		$open = array_merge(
+			$this->commands->findPending($d->getId()),
+			$this->commands->findUnanswered($d->getId(), $now + 1, $now - self::COMMAND_TTL),
+		);
+		foreach ($open as $c) {
 			if ($c->getType() === $type) {
 				$c->setStatus(Command::STATUS_EXPIRED);
-				$c->setResult('Cancelled before the phone picked it up');
+				$c->setResult($c->getDeliveredAt() === null ? 'Cancelled before the phone picked it up' : 'Cancelled before the phone answered');
 				$this->commands->update($c);
 			}
 		}
@@ -487,10 +497,11 @@ class DeviceService {
 
 	/**
 	 * Long-poll: waits up to $wait seconds for a command or state change for this phone.
-	 * Checks the shared cache once a second and the database every 10 seconds.
+	 * Checks the shared cache three times a second and the database every 10 seconds.
+	 * A sleeping phone asks for long waits (minutes), so that it is woken only when there is something to do.
 	 */
 	public function poll(Device $d, int $wait, bool $instant): array {
-		$wait = max(0, min(30, $wait));
+		$wait = max(0, min(self::MAX_POLL_WAIT, $wait));
 		$d->setLastContact($this->time->getTime());
 		$d->setInstant($instant ? 1 : 0);
 		$this->devices->update($d);
@@ -501,27 +512,37 @@ class DeviceService {
 		$pollKey = 'poll-' . $d->getId();
 		$me = $this->secret();
 		if ($this->cacheIsShared) {
-			$this->cache->set($pollKey, $me, 120);
+			$this->cache->set($pollKey, $me, $wait + 120);
 		}
 		// without a shared cache (Redis/Valkey) fall back to asking the database every 2 seconds
 		$dbEvery = $this->cacheIsShared ? 10.0 : 2.0;
-		$deadline = microtime(true) + (float)$wait;
+		$start = microtime(true);
+		$deadline = $start + (float)$wait;
 		$lastDbCheck = 0.0;
+		$lastTouch = $start;
+		$replaced = false;
 		while (true) {
 			if ($this->cache->get($key) !== $seen) {
 				break;
 			}
 			if ($this->cacheIsShared && $this->cache->get($pollKey) !== $me) {
-				break; // a newer poll from this phone took over
+				$replaced = true; // a newer poll from this phone took over
+				break;
 			}
-			if (microtime(true) - $lastDbCheck >= $dbEvery) {
+			$t = microtime(true);
+			if ($t - $lastDbCheck >= $dbEvery) {
 				if ($this->hasPending($d)) {
 					break;
 				}
-				$lastDbCheck = microtime(true);
+				$lastDbCheck = $t;
 			}
-			if (microtime(true) >= $deadline) {
+			if ($t >= $deadline) {
 				break;
+			}
+			if ($t - $lastTouch >= 60.0) {
+				// the phone is still waiting on this connection: keep it shown as online during a long wait
+				$this->devices->touch($d->getId(), $this->time->getTime());
+				$lastTouch = $t;
 			}
 			usleep(300000);
 		}
@@ -531,28 +552,46 @@ class DeviceService {
 		} catch (DoesNotExistException) {
 			return ['deleted' => true];
 		}
-		return $this->phoneState($d);
+		// the phone has moved on to a newer connection, so this answer goes nowhere: commands stay for the newer one
+		return $this->phoneState($d, !$replaced);
 	}
 
 	private function hasPending(Device $d): bool {
-		return count($this->commands->findPending($d->getId())) > 0;
+		return count($this->commands->findPending($d->getId())) > 0 || count($this->unanswered($d)) > 0;
 	}
 
-	/** state + pending commands, marking those commands delivered */
-	private function phoneState(Device $d): array {
+	/**
+	 * Commands that were handed to the phone a while ago and never answered. The answer may have been lost on the
+	 * way (a connection that died unnoticed while the phone slept), so they are handed over again.
+	 * A phone app from 1.7.0 runs a command once, however often it receives it; an older one acts on it again,
+	 * which for a ring or a sharing request that got no answer is what was asked for.
+	 *
+	 * @return Command[]
+	 */
+	private function unanswered(Device $d): array {
+		$now = $this->time->getTime();
+		return $this->commands->findUnanswered($d->getId(), $now - self::REDELIVER_AFTER, $now - self::COMMAND_TTL);
+	}
+
+	/** state + waiting commands, marking those commands delivered */
+	private function phoneState(Device $d, bool $withCommands = true): array {
 		$now = $this->time->getTime();
 		$commands = [];
-		foreach ($this->commands->findPending($d->getId()) as $c) {
+		$waiting = $withCommands ? array_merge($this->unanswered($d), $this->commands->findPending($d->getId())) : [];
+		usort($waiting, static fn (Command $a, Command $b) => $a->getId() <=> $b->getId());
+		foreach ($waiting as $c) {
 			if ($c->getCreatedAt() < $now - self::COMMAND_TTL) {
 				$c->setStatus(Command::STATUS_EXPIRED);
 				$this->commands->update($c);
 				continue;
 			}
+			$first = $c->getDeliveredAt() === null;
 			$c->setStatus(Command::STATUS_DELIVERED);
 			$c->setDeliveredAt($now);
 			$this->commands->update($c);
 			$commands[] = ['id' => $c->getId(), 'type' => $c->getType()] + $c->payloadArray();
-			if ($c->getType() === 'track') {
+			// handing a command over again must not start the sharing time again
+			if ($c->getType() === 'track' && $first) {
 				$secs = (int)($c->payloadArray()['seconds'] ?? 0);
 				$d->setTrackingUntil($secs > 0 ? $now + $secs : null);
 				$this->devices->update($d);

@@ -46,6 +46,14 @@ class Prefs(context: Context) {
         get() = p.getString("lostMessage", "") ?: ""
         set(v) = p.edit { putString("lostMessage", v) }
 
+    /**
+     * The answers to the last commands carried out, as a JSON array of {id, status, message}. Nextcloud hands a
+     * command over again when it got no answer; with this the phone answers again without ringing twice.
+     */
+    var doneCommands: String
+        get() = p.getString("doneCommands", "[]") ?: "[]"
+        set(v) = p.edit { putString("doneCommands", v) }
+
     var lastContact: Long
         get() = p.getLong("lastContact", 0)
         set(v) = p.edit { putLong("lastContact", v) }
@@ -60,7 +68,7 @@ class Prefs(context: Context) {
 
     fun unpair() = p.edit {
         remove("api"); remove("token"); remove("deviceName"); remove("ownerName")
-        remove("lostMode"); remove("lostMessage"); remove("lastContact"); remove("lastError")
+        remove("lostMode"); remove("lostMessage"); remove("lastContact"); remove("lastError"); remove("doneCommands")
     }
 
     val serverHost: String
